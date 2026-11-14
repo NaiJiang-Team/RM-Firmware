@@ -39,7 +39,7 @@
 
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
-#define SEND_TIME_GAP 200  //每次发送信息的间隔时间，单位为毫秒
+#define SEND_TIME_GAP 120  //每次发送信息的间隔时间，单位为毫秒
 #define ADC_CHANNEL   4    //摇杆的ADC采样通道数
 #define AVE_NUM       16   //每个通道取多少个值来求均值
 /* USER CODE END PD */
@@ -127,7 +127,7 @@ int main(void)
 
       for (int a=0; a<ADC_CHANNEL; a++) {
         avg[a]/=AVE_NUM;
-        yaogan[a]=0.3f*avg[a]+0.7f*yaogan[a];
+        yaogan[a]=1.0f*avg[a]+0.0f*yaogan[a];
       }
 
       int i=0;
