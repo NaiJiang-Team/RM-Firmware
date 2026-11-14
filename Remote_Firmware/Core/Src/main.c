@@ -22,6 +22,8 @@
 #include "dma.h"
 #include "usart.h"
 #include "gpio.h"
+#include "stm32f1xx_hal_conf.h"
+#include "stm32f1xx_it.h"
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
@@ -114,7 +116,7 @@ int main(void)
       last_time = HAL_GetTick();//间隔时间够久了才发下一次信息，不用delay避免阻塞
 
       for (int a=0; a<ADC_CHANNEL; a++) {
-        avg[a]=0.0f;
+        avg[a]=0.0f;                      //遍历4各通道，HEKLLO现在是凌晨2点哈哈哈哈哈哈
       }
 
       for (int i=0; i<AVE_NUM; i++) {
@@ -129,22 +131,32 @@ int main(void)
       }
 
       int i=0;
-      if (HAL_GPIO_ReadPin(GPIOA, GPIO_PIN_7)==GPIO_PIN_RESET)send[i++] = 'A';
-      if (HAL_GPIO_ReadPin(GPIOB, GPIO_PIN_0)==GPIO_PIN_RESET)send[i++] = 'D';
-      if (HAL_GPIO_ReadPin(GPIOA, GPIO_PIN_3)==GPIO_PIN_RESET)send[i++] = 'S';
-      if (HAL_GPIO_ReadPin(GPIOB, GPIO_PIN_1)==GPIO_PIN_RESET)send[i++] = 'W';
-      if (HAL_GPIO_ReadPin(GPIOB, GPIO_PIN_9)==GPIO_PIN_RESET)send[i++] = 'u';
-      if (HAL_GPIO_ReadPin(GPIOC, GPIO_PIN_15)==GPIO_PIN_RESET)send[i++] = 'd';
-      if (HAL_GPIO_ReadPin(GPIOC, GPIO_PIN_13)==GPIO_PIN_RESET)send[i++] = 'l';
-      if (HAL_GPIO_ReadPin(GPIOC, GPIO_PIN_14)==GPIO_PIN_RESET)send[i++] = 'r';
-      if (HAL_GPIO_ReadPin(GPIOB, GPIO_PIN_8)==GPIO_PIN_RESET)send[i++] = 'R';
-      if (HAL_GPIO_ReadPin(GPIOB, GPIO_PIN_10)==GPIO_PIN_RESET)send[i++] = 'L';
+      if (HAL_GPIO_ReadPin(GPIOA, GPIO_PIN_7)==GPIO_PIN_RESET)
+        send[i++] = 'A';
+      if (HAL_GPIO_ReadPin(GPIOB, GPIO_PIN_0)==GPIO_PIN_RESET)
+        send[i++] = 'D';
+      if (HAL_GPIO_ReadPin(GPIOA, GPIO_PIN_3)==GPIO_PIN_RESET)
+        send[i++] = 'S';
+      if (HAL_GPIO_ReadPin(GPIOB, GPIO_PIN_1)==GPIO_PIN_RESET)
+        send[i++] = 'W';
+      if (HAL_GPIO_ReadPin(GPIOB, GPIO_PIN_9)==GPIO_PIN_RESET)
+        send[i++] = 'u';
+      if (HAL_GPIO_ReadPin(GPIOC, GPIO_PIN_15)==GPIO_PIN_RESET)
+        send[i++] = 'd';
+      if (HAL_GPIO_ReadPin(GPIOC, GPIO_PIN_13)==GPIO_PIN_RESET)
+        send[i++] = 'l';
+      if (HAL_GPIO_ReadPin(GPIOC, GPIO_PIN_14)==GPIO_PIN_RESET)
+        send[i++] = 'r';
+      if (HAL_GPIO_ReadPin(GPIOB, GPIO_PIN_8)==GPIO_PIN_RESET)
+        send[i++] = 'R';
+      if (HAL_GPIO_ReadPin(GPIOB, GPIO_PIN_10)==GPIO_PIN_RESET)
+        send[i++] = 'L';
 
       for (int a=0;a<ADC_CHANNEL;a++) {
         sprintf(&send[i],",%u",(unsigned int)yaogan[a]);
-        i=strlen(send);
+        i=strlen(send);//
       }
-      sprintf(&send[i],"\n");
+      sprintf(&send[i],"\n");//只加换行
 
       HAL_UART_Transmit_DMA(&huart1, (uint8_t *)send, strlen(send));
     }
