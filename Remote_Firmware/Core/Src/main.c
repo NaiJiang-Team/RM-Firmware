@@ -22,8 +22,6 @@
 #include "dma.h"
 #include "usart.h"
 #include "gpio.h"
-#include "stm32f1xx_hal_conf.h"
-#include "stm32f1xx_it.h"
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
@@ -37,9 +35,10 @@
 
 /* USER CODE END PTD */
 
+
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
-#define SEND_TIME_GAP 120  //每次发送信息的间隔时间，单位为毫秒
+#define SEND_TIME_GAP 30  //每次发送信息的间隔时间，单位为毫秒
 #define ADC_CHANNEL   4    //摇杆的ADC采样通道数
 #define AVE_NUM       16   //每个通道取多少个值来求均值
 /* USER CODE END PD */
@@ -112,8 +111,8 @@ int main(void)
   /* USER CODE BEGIN WHILE */
   while (1)
   {
-    if (HAL_GetTick()-last_time >=SEND_TIME_GAP) {
-      last_time = HAL_GetTick();//间隔时间够久了才发下一次信息，不用delay避免阻塞
+    uint32_t now = HAL_GetTick();
+    if (now - last_time >= SEND_TIME_GAP && huart1.gState == HAL_UART_STATE_READY) {
 
       for (int a=0; a<ADC_CHANNEL; a++) {
         avg[a]=0.0f;                      //遍历4各通道，HEKLLO现在是凌晨2点哈哈哈哈哈哈
@@ -127,7 +126,7 @@ int main(void)
 
       for (int a=0; a<ADC_CHANNEL; a++) {
         avg[a]/=AVE_NUM;
-        yaogan[a]=1.0f*avg[a]+0.0f*yaogan[a];
+        yaogan[a]=0.7f*avg[a]+0.3f*yaogan[a];
       }
 
       int i=0;
@@ -152,13 +151,19 @@ int main(void)
       if (HAL_GPIO_ReadPin(GPIOB, GPIO_PIN_10)==GPIO_PIN_RESET)
         send[i++] = 'L';
 
-      for (int a=0;a<ADC_CHANNEL;a++) {
-        sprintf(&send[i],",%u",(unsigned int)yaogan[a]);
-        i=strlen(send);//
+      size_t remaining = sizeof send - (size_t)i;
+      int length = snprintf(send + i, remaining, ",%u,%u,%u,%u\n",
+                            (unsigned int)yaogan[0], (unsigned int)yaogan[1],
+                            (unsigned int)yaogan[2], (unsigned int)yaogan[3]);
+      if (length > 0 && (size_t)length < remaining) {
+        HAL_StatusTypeDef status = HAL_UART_Transmit_DMA(&huart1, (uint8_t *)send,
+                                                        (uint16_t)(i + length));
+        if (status == HAL_BUSY) {
+          continue;
+        }
       }
-      sprintf(&send[i],"\n");//只加换行
-
-      HAL_UART_Transmit_DMA(&huart1, (uint8_t *)send, strlen(send));
+      /* Pace successful sends and back off after any non-busy error. */
+      last_time = HAL_GetTick();
     }
     /* USER CODE END WHILE */
 

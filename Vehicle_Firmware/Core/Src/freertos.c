@@ -26,6 +26,8 @@
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
 #include "rc_rx.h"
+#include "tim.h"
+#include "usart.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -161,10 +163,29 @@ void StartLoRaRxParseTask(void *argument)
 void StartChassisCtrlTask(void *argument)
 {
   /* USER CODE BEGIN StartChassisCtrlTask */
-  /* Infinite loop */
-  for(;;)
-  {
-    osDelay(1);
+  const uint32_t channels[] = {
+    TIM_CHANNEL_1, TIM_CHANNEL_2, TIM_CHANNEL_4, TIM_CHANNEL_3
+  };
+  const unsigned motor_count = sizeof channels / sizeof channels[0];
+
+  for (unsigned i = 0; i < motor_count; ++i) {
+    __HAL_TIM_SET_COMPARE(&htim1, channels[i], 0);
+    if (HAL_TIM_PWM_Start(&htim1, channels[i]) != HAL_OK) {
+      Error_Handler();
+    }
+  }
+
+  osDelay(500);
+  for (;;) {
+    for (unsigned i = 0; i < motor_count; ++i) {
+      __HAL_TIM_SET_COMPARE(&htim1, channels[i], 2160); // 2160/3600 = 60%
+    }
+    osDelay(2000);
+
+    for (unsigned i = 0; i < motor_count; ++i) {
+      __HAL_TIM_SET_COMPARE(&htim1, channels[i], 0);
+    }
+    osDelay(2000);
   }
   /* USER CODE END StartChassisCtrlTask */
 }
@@ -179,9 +200,8 @@ void StartChassisCtrlTask(void *argument)
 void StartArmServoCtrlTask(void *argument)
 {
   /* USER CODE BEGIN StartArmServoCtrlTask */
-  /* Infinite loop */
-  for(;;)
-  {
+
+  for (;;) {
     osDelay(1);
   }
   /* USER CODE END StartArmServoCtrlTask */
