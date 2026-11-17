@@ -1,0 +1,100 @@
+//
+// Created by 29491 on 2026/11/17.
+//
+#include "beep.h"
+extern TIM_HandleTypeDef htim7;
+
+static uint16_t beep_arr = 0;
+
+// TIM7中断回调，翻转PC9
+void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
+{
+    if(htim->Instance == TIM7)
+    {
+        HAL_GPIO_TogglePin(BEEP_PORT, BEEP_PIN);
+    }
+}
+
+void BEEP_Init(void)
+{
+    HAL_GPIO_WritePin(BEEP_PORT, BEEP_PIN, GPIO_PIN_RESET);
+    BEEP_Stop();
+}
+
+// freq=0静音，freq>0设置音调
+void BEEP_SetFreq(uint16_t freq)
+{
+    BEEP_Stop();
+    if(freq == 0)
+    {
+        return;
+    }
+    // 72M / (71+1) = 1MHz定时器时钟
+    // 半个周期进一次中断翻转IO
+    beep_arr = 1000000U / (2U * freq);
+    __HAL_TIM_SET_AUTORELOAD(&htim7, beep_arr - 1);
+    __HAL_TIM_SET_COUNTER(&htim7, 0);
+    HAL_TIM_Base_Start_IT(&htim7);
+}
+
+void BEEP_Stop(void)
+{
+    HAL_TIM_Base_Stop_IT(&htim7);
+    HAL_GPIO_WritePin(BEEP_PORT, BEEP_PIN, GPIO_PIN_RESET);
+}
+
+// 雨爱 司凤加长版乐谱
+Note_t YuAi_SiFeng[] =
+{
+    //前奏
+    {L5,180}, {REST,60}, {L5,180}, {REST,60}, {L5,180}, {REST,60}, {L6,180}, {REST,60},
+    {L5,180}, {REST,60}, {L5,180}, {REST,60}, {L5,180}, {REST,60}, {L6,180}, {REST,60},
+
+    //主歌1 窗外的天气 就像是你多变的表情
+    {M1,370}, {M6,180}, {M7,180}, {M1,370}, {M6,180}, {M7,180},
+    {M3,370}, {M5,180}, {M3,180}, {M5,370}, {M3,180}, {M2,180},
+    //下雨了 雨陪我哭泣
+    {M2,370}, {L7,180}, {M1,180}, {M2,370}, {M3,180}, {M2,180},
+    {M1,370}, {L6,180}, {L5,180}, {L6,370}, {L5,180}, {L6,180},
+    //看不清 我也不想看清
+    {M5,370}, {M6,180}, {M5,180}, {M6,370}, {M5,180}, {M6,180},
+    {M3,370}, {M3,180}, {M3,180}, {M2,370}, {M2,180}, {REST,60},
+    //离开你 我安静的抽离
+    {M5,370}, {M6,180}, {M5,180}, {M6,370}, {M5,180}, {M6,180},
+    {M3,370}, {M2,180}, {M1,180}, {M2,370}, {M3,180}, {M5,180},
+    {REST, 300},
+
+    //副歌 听雨的声音 一滴滴清晰
+    {M5,370}, {M6,180}, {M7,180}, {H1,370}, {M7,180}, {M6,180},
+    {M5,370}, {M3,180}, {M5,180}, {M6,370}, {M5,180}, {M3,180},
+    //你的呼吸 像雨滴渗入我的爱里
+    {M5,370}, {M6,180}, {M7,180}, {H1,370}, {M7,180}, {M6,180},
+    {M5,370}, {M3,180}, {M2,180}, {M1,370}, {REST,60},
+    //真希望雨能下不停
+    {M2,370}, {M3,180}, {M5,180}, {M6,370}, {M5,180}, {M3,180},
+    {M2,370}, {M1,180}, {L7,180}, {L6,370}, {REST,60},
+    //让想念继续 让爱变透明
+    {M5,370}, {M6,180}, {M7,180}, {H1,370}, {M7,180}, {M6,180},
+    {M5,370}, {M3,180}, {M5,180}, {M6,370}, {M5,180}, {M3,180},
+    {REST,400},
+
+    //再来一遍副歌延长
+    {M5,370}, {M6,180}, {M7,180}, {H1,370}, {M7,180}, {M6,180},
+    {M5,370}, {M3,180}, {M5,180}, {M6,370}, {M5,180}, {M3,180},
+    {M5,370}, {M6,180}, {M7,180}, {H1,370}, {M7,180}, {M6,180},
+    {M5,370}, {M3,180}, {M2,180}, {M1,500},
+    {REST, 800}
+};
+uint16_t NoteCnt = sizeof(YuAi_SiFeng)/sizeof(Note_t);
+
+void Play_YuAi_SiFeng(void)
+{
+    uint16_t i;
+    for(i=0; i<NoteCnt; i++)
+    {
+        BEEP_SetFreq(YuAi_SiFeng[i].tone);
+        HAL_Delay(YuAi_SiFeng[i].time);
+        BEEP_Stop();
+        HAL_Delay(30);
+    }
+}
