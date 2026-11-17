@@ -47,6 +47,9 @@ target_link_directories(${CMAKE_PROJECT_NAME} PRIVATE
 # Add sources to executable
 target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     # Add user sources here
+        Core/Src/lora_rx_task.c
+        Core/Src/chassis_ctrl_task.c
+        Core/Src/arm_servo_ctrl_task.c
 )
 
 # Add include paths

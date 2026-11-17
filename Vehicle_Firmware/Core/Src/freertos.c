@@ -77,8 +77,8 @@ const osThreadAttr_t ArmServoCtrl_attributes = {
 /* USER CODE END FunctionPrototypes */
 
 void StartLoRaRxParseTask(void *argument);
-void StartChassisCtrlTask(void *argument);
-void StartArmServoCtrlTask(void *argument);
+extern void StartChassisCtrlTask(void *argument);
+extern void StartArmServoCtrlTask(void *argument);
 
 void MX_FREERTOS_Init(void); /* (MISRA C 2004 rule 8.1) */
 
@@ -136,75 +136,16 @@ void MX_FREERTOS_Init(void) {
   * @retval None
   */
 /* USER CODE END Header_StartLoRaRxParseTask */
-void StartLoRaRxParseTask(void *argument)
+__weak void StartLoRaRxParseTask(void *argument)
 {
   /* USER CODE BEGIN StartLoRaRxParseTask */
   RC_Frame_t f;
 
   for(;;)
   {
-    /* 把攒着的帧全部取出来，每帧发给队列 */
-    while (RC_Poll(&f) != 0U)
-    {
-      osMessageQueuePut(RC_Queue, &f, 0U, 0U);
-    }
-    osDelay(2);
-  }
-  /* USER CODE END StartLoRaRxParseTask */
-}
-
-/* USER CODE BEGIN Header_StartChassisCtrlTask */
-/**
-* @brief Function implementing the ChassisCtrl thread.
-* @param argument: Not used
-* @retval None
-*/
-/* USER CODE END Header_StartChassisCtrlTask */
-void StartChassisCtrlTask(void *argument)
-{
-  /* USER CODE BEGIN StartChassisCtrlTask */
-  const uint32_t channels[] = {
-    TIM_CHANNEL_1, TIM_CHANNEL_2, TIM_CHANNEL_4, TIM_CHANNEL_3
-  };
-  const unsigned motor_count = sizeof channels / sizeof channels[0];
-
-  for (unsigned i = 0; i < motor_count; ++i) {
-    __HAL_TIM_SET_COMPARE(&htim1, channels[i], 0);
-    if (HAL_TIM_PWM_Start(&htim1, channels[i]) != HAL_OK) {
-      Error_Handler();
-    }
-  }
-
-  osDelay(500);
-  for (;;) {
-    for (unsigned i = 0; i < motor_count; ++i) {
-      __HAL_TIM_SET_COMPARE(&htim1, channels[i], 2160); // 2160/3600 = 60%
-    }
-    osDelay(2000);
-
-    for (unsigned i = 0; i < motor_count; ++i) {
-      __HAL_TIM_SET_COMPARE(&htim1, channels[i], 0);
-    }
-    osDelay(2000);
-  }
-  /* USER CODE END StartChassisCtrlTask */
-}
-
-/* USER CODE BEGIN Header_StartArmServoCtrlTask */
-/**
-* @brief Function implementing the ArmServoCtrl thread.
-* @param argument: Not used
-* @retval None
-*/
-/* USER CODE END Header_StartArmServoCtrlTask */
-void StartArmServoCtrlTask(void *argument)
-{
-  /* USER CODE BEGIN StartArmServoCtrlTask */
-
-  for (;;) {
     osDelay(1);
   }
-  /* USER CODE END StartArmServoCtrlTask */
+  /* USER CODE END StartLoRaRxParseTask */
 }
 
 /* Private application code --------------------------------------------------*/
