@@ -85,18 +85,29 @@ void StartChassisCtrlTask(void *argument) {
             last_frame_ms = HAL_GetTick();
         }
 
-
         int16_t forward = 0;
         int16_t right = 0;
+        uint16_t turn_keys = 0U;
+        float wz = 0.0f;
 
         if (frame.online &&
             HAL_GetTick() - last_frame_ms < RC_TIMEOUT_MS) {
             forward =-frame.axis[1];  // 这一路是前后
             right   = frame.axis[0];  // 这一路是左右
+            turn_keys = frame.keys & (RC_KEY_A | RC_KEY_D); // 检测按键A || D
             }
-
-        chassis_mix(forward, right, target_rpm);
-
+        if (turn_keys == 0U) {
+            chassis_mix(forward, right, target_rpm);
+        }else {
+            wz = 0.0f; //先设为0.0 后面检测到按下哪个按键就向哪边 都按下就不转
+            if (turn_keys == RC_KEY_A) {
+                wz = TURN_WZ;
+            }
+            else if (turn_keys == RC_KEY_D) {
+                wz = -TURN_WZ;
+            }
+            Mecanum_Calculate(0.0f, 0.0f, wz, target_rpm);
+        }
 
         uint32_t now_ms = HAL_GetTick();
         uint32_t elapsed_ms = now_ms - prev_sample_ms;
