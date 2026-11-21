@@ -35,7 +35,6 @@
 
 /* USER CODE END PTD */
 
-
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
 #define SEND_TIME_GAP 30  //每次发送信息的间隔时间，单位为毫秒

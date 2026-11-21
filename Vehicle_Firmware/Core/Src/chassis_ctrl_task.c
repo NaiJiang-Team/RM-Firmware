@@ -3,16 +3,34 @@
 //
 
 
+#include <math.h>
+#include <stdlib.h>
+
 #include "cmsis_os.h"
 #include "tim.h"
 #include "pid.h"
 #include "rc_rx.h"
+#include "chassis_mecanum.h"
+
+
+
+
 
 extern osMessageQueueId_t RC_Queue;
+//将接收到的摇杆数据具体转换成前后左右四个方向(注：目前只有四个平移方向 不存在‘左前’这种组合移动反向)
+static void chassis_mix(int16_t forward,int16_t right,
+    float target_rpm[4]) {
+    if (abs(forward) >= abs(right)) {
+        right = 0;
+    }else {
+        forward = 0;
+    }
+    float right_mps = right / 1000.0f * 0.5f;
+    float forward_mps = forward / 1000.0f* 0.5f;
+    Mecanum_Calculate(right_mps,forward_mps,0.0f,target_rpm);
+}
 
-
-void StartChassisCtrlTask(void *argument)
-{
+void StartChassisCtrlTask(void *argument) {
     /* USER CODE BEGIN StartChassisCtrlTask */
     RC_Frame_t frame = {0};
     uint32_t last_frame_ms = 0U;
@@ -21,6 +39,14 @@ void StartChassisCtrlTask(void *argument)
         TIM_CHANNEL_1, TIM_CHANNEL_2, TIM_CHANNEL_4, TIM_CHANNEL_3
       };
     const unsigned motor_count = sizeof channels / sizeof channels[0];
+    /*定义数组来控制四个电机方向*/
+    GPIO_TypeDef *const dir_ports[] = {GPIOA, GPIOB, GPIOB, GPIOA};
+    const uint16_t dir_pins[] = {
+        GPIO_PIN_3, GPIO_PIN_1,
+        GPIO_PIN_9, GPIO_PIN_12
+    };
+    const float full_stick_rpm = 0.5f * 60.0f /  //最大转速
+        (2.0f * PI * WHEEL_RADIUS);
 
     for (unsigned i = 0; i < motor_count; ++i) { // 四路PWM初始化
         __HAL_TIM_SET_COMPARE(&htim1, channels[i], 0);
@@ -29,22 +55,98 @@ void StartChassisCtrlTask(void *argument)
         }
     }
 
-    osDelay(500);
+    float target_rpm[4] = {0};
+    /*PID初始化*/
+    TIM_HandleTypeDef *const encoders[4] = {&htim2, &htim3, &htim4, &htim8};
+    PID_t speed_pid[4];
+    uint16_t prev_count[4];
+
+    for (unsigned i = 0; i < motor_count; ++i) {
+        if (HAL_TIM_Encoder_Start(encoders[i], TIM_CHANNEL_ALL) != HAL_OK) {
+            Error_Handler();
+        }
+        prev_count[i] = (uint16_t)__HAL_TIM_GET_COUNTER(encoders[i]);
+    }
+
+    PID_Init(&speed_pid[0],KP1,KI1 ,KD1 ,MAX_OUTPUT,MAX_INTE);
+    PID_Init(&speed_pid[1],KP2,KI2 ,KD2 ,MAX_OUTPUT,MAX_INTE);
+    PID_Init(&speed_pid[2],KP3,KI3 ,KD3 ,MAX_OUTPUT,MAX_INTE);
+    PID_Init(&speed_pid[3],KP4,KI4 ,KD4 ,MAX_OUTPUT,MAX_INTE);
+
+
+    uint32_t prev_sample_ms = HAL_GetTick();
+
+    osDelay(500U);
+
+    const uint32_t pwm_counts = 3600U; //pwm一次计数
+
     for (;;) {
         while (osMessageQueueGet(RC_Queue, &frame, NULL, 0U) == osOK) {
             last_frame_ms = HAL_GetTick();
         }
 
-        uint32_t compare = 0U;
+
+        int16_t forward = 0;
+        int16_t right = 0;
+
         if (frame.online &&
-            (frame.keys & RC_KEY_W) != 0U &&
             HAL_GetTick() - last_frame_ms < RC_TIMEOUT_MS) {
-            compare = 2160U;  // 当前 ARR = 3599，对应 60%
+            forward =-frame.axis[1];  // 这一路是前后
+            right   = frame.axis[0];  // 这一路是左右
             }
 
+        chassis_mix(forward, right, target_rpm);
+
+
+        uint32_t now_ms = HAL_GetTick();
+        uint32_t elapsed_ms = now_ms - prev_sample_ms;
+        if (elapsed_ms == 0U) {
+            osDelay(1U);
+            continue;
+        }
+        prev_sample_ms = now_ms;
+        float dt = elapsed_ms * 0.001f;
+
+
         for (unsigned i = 0; i < motor_count; ++i) {
+            //读编码器差值来计算速度
+            uint16_t count = (uint16_t)__HAL_TIM_GET_COUNTER(encoders[i]);
+            int16_t delta = (int16_t)(uint16_t)(count - prev_count[i]);
+            prev_count[i] = count;
+
+            const float counts_per_rev = 1040.0f;
+            float actual_rpm = fabsf((float)delta) * 60.0f / (counts_per_rev * dt);
+
+            float ratio = target_rpm[i] / full_stick_rpm; // ratio:摇杆推的幅度 矢量 正负表示不同方向 归中为0 推满为1
+            float magnitude = fminf(fabsf(ratio), 1.0f); //确保<=1.0 用于后面计算
+
+            /*宏定义：电机正转最大占空比和反转最大占空比
+             *因为电机对正反转的占空比敏感度差别很大（反转40%≈正转80%） 所以需要单独设置*/
+            float pwm_limit = (ratio < 0.0f) ? BACK_MAX : FRONT_MAX;
+            uint32_t drive_ticks = 0U;
+
+            if (magnitude > 0.0f) {
+                speed_pid[i].target = magnitude * TARGET_SPEED_MAX;
+                speed_pid[i].feedback = actual_rpm;
+
+                float pwm = magnitude * pwm_limit + PID_Calc(&speed_pid[i], dt);
+                drive_ticks = (uint32_t)fminf(fmaxf(pwm, 0.0f), pwm_limit);
+            } else {
+                PID_Reset(&speed_pid[i]);
+            }
+
+            GPIO_PinState direction = GPIO_PIN_RESET;
+            uint32_t compare = drive_ticks; //正转的轮子可以直接赋值
+
+            if (ratio < 0.0f && drive_ticks > 0U) { //要反转的轮子 发送pwm前先进行一次换算
+                direction = GPIO_PIN_SET;
+                compare = pwm_counts - drive_ticks;
+            }
+
+            HAL_GPIO_WritePin(dir_ports[i], dir_pins[i], direction);
             __HAL_TIM_SET_COMPARE(&htim1, channels[i], compare);
         }
+
         osDelay(10U);
     }
     /* USER CODE END StartChassisCtrlTask */

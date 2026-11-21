@@ -50,6 +50,8 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
         Core/Src/lora_rx_task.c
         Core/Src/chassis_ctrl_task.c
         Core/Src/arm_servo_ctrl_task.c
+        Core/Src/chassis_mecanum.c
+        Core/Src/pid.c
 )
 
 # Add include paths

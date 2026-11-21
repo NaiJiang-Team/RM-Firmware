@@ -16,7 +16,7 @@
 #define RC_TIMEOUT_MS      600U
 
 /* 摇杆死区：离中位这么多格以内都算"没动" ，我查0到4095，中位2048，在这个范围内都记作在原位置，带正负计算不加U了，会报错*/
-#define RC_DEADZONE        120
+#define RC_DEADZONE        300
 
 
 
