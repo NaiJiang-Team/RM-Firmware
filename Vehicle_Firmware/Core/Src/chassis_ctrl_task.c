@@ -11,12 +11,32 @@
 #include "pid.h"
 #include "rc_rx.h"
 #include "chassis_mecanum.h"
+#include "auto_state.h"
 
 
 
 
 
 extern osMessageQueueId_t RC_Queue;
+/* 累计里程，单位 mm。只有这个任务写，别人只读 */
+volatile uint32_t g_odom_mm = 0U;
+
+/* 自动模式的目标指令，-1000 ~ +1000，和摇杆同一量纲 */
+static int16_t s_auto_forward = 0;
+static int16_t s_auto_right   = 0;
+static uint8_t s_auto_mode    = 0U;   /* 1 = 自动，0 = 手动 */
+
+void Chassis_Drive(int16_t forward, int16_t right)
+{
+    s_auto_forward = forward;
+    s_auto_right   = right;
+}
+
+void Chassis_EStop(void)
+{
+    s_auto_forward = 0;
+    s_auto_right   = 0;
+}
 //将接收到的摇杆数据具体转换成前后左右四个方向(注：目前只有四个平移方向 不存在‘左前’这种组合移动反向)
 static void chassis_mix(int16_t forward,int16_t right,
     float target_rpm[4]) {
@@ -83,31 +103,64 @@ void StartChassisCtrlTask(void *argument) {
     for (;;) {
         while (osMessageQueueGet(RC_Queue, &frame, NULL, 0U) == osOK) {
             last_frame_ms = HAL_GetTick();
+            /* ↓↓↓ 新增：判断有没有按 L ↓↓↓ */
+            /* 用 pressed（边沿）而不是 keys（电平），否则按住不放每秒切 5 次。
+               按一下 L：进自动，同时开始 60 秒计时；
+               再按一下 L：立刻停车，回手动。 */
+            if ((frame.pressed & RC_KEY_L) != 0U) {
+                s_auto_mode = (s_auto_mode != 0U) ? 0U : 1U;
+                if (s_auto_mode != 0U) {
+                    Auto_Start();
+                } else {
+                    Auto_Abort();      /* 内部会 Chassis_EStop() */
+                }
+            }
+            /* ↑↑↑ 新增结束 ↑↑↑ */
         }
-
+        /* ↓↓↓ 新增：掉线兜底，紧跟在上面这个 } 后面 ↓↓↓
+          自动阶段遥控器 2 秒没消息 → 强制停车。
+          为什么是 2 秒不是 600ms：LoRa 偶尔丢一两帧，600ms 就停会让车一顿一顿。
+          为什么必须停：掉线后 pressed 恒为 0，你按不动切模式的键了。 */
+        if ((s_auto_mode != 0U) &&
+            ((HAL_GetTick() - last_frame_ms) > 2000U)) {
+            s_auto_mode = 0U;
+            Auto_Abort();
+        }
+        /* ↑↑↑ 新增结束 ↑↑↑ */
         int16_t forward = 0;
         int16_t right = 0;
         uint16_t turn_keys = 0U;
         float wz = 0.0f;
 
-        if (frame.online &&
+        if (s_auto_mode != 0U) {
+            /* 自动模式：摇杆、A/D 全部屏蔽，只吃状态机给的量。
+               关键：不走 chassis_mix，它会把 forward/right 归零一个，
+               循迹就没法"边前进边横向修正"了。 */
+            Mecanum_Calculate(s_auto_right   / 1000.0f * 0.5f,
+                              s_auto_forward / 1000.0f * 0.5f,
+                              0.0f, target_rpm);
+        } else {
+            if (frame.online &&
             HAL_GetTick() - last_frame_ms < RC_TIMEOUT_MS) {
-            forward =-frame.axis[1];  // 这一路是前后
-            right   = frame.axis[0];  // 这一路是左右
-            turn_keys = frame.keys & (RC_KEY_A | RC_KEY_D); // 检测按键A || D
+                forward =-frame.axis[1];  // 这一路是前后
+                right   = frame.axis[0];  // 这一路是左右
+                turn_keys = frame.keys & (RC_KEY_A | RC_KEY_D); // 检测按键A || D
             }
-        if (turn_keys == 0U) {
-            chassis_mix(forward, right, target_rpm);
-        }else {
-            wz = 0.0f; //先设为0.0 后面检测到按下哪个按键就向哪边 都按下就不转
-            if (turn_keys == RC_KEY_A) {
-                wz = TURN_WZ;
+            if (turn_keys == 0U) {
+                chassis_mix(forward, right, target_rpm);
+            }else {
+                wz = 0.0f; //先设为0.0 后面检测到按下哪个按键就向哪边 都按下就不转
+                if (turn_keys == RC_KEY_A) {
+                    wz = TURN_WZ;
+                }
+                else if (turn_keys == RC_KEY_D) {
+                    wz = -TURN_WZ;
+                }
+                Mecanum_Calculate(0.0f, 0.0f, wz, target_rpm);
             }
-            else if (turn_keys == RC_KEY_D) {
-                wz = -TURN_WZ;
-            }
-            Mecanum_Calculate(0.0f, 0.0f, wz, target_rpm);
+
         }
+
 
         uint32_t now_ms = HAL_GetTick();
         uint32_t elapsed_ms = now_ms - prev_sample_ms;
@@ -124,6 +177,14 @@ void StartChassisCtrlTask(void *argument) {
             uint16_t count = (uint16_t)__HAL_TIM_GET_COUNTER(encoders[i]);
             int16_t delta = (int16_t)(uint16_t)(count - prev_count[i]);
             prev_count[i] = count;
+
+            /* ↓↓↓ 新增 4 行：只累加 1 号轮（TIM2），四个轮子加起来会 4 倍 ↓↓↓ */
+            if (i == 0U) {
+                g_odom_mm += (uint32_t)((float)(delta < 0 ? -delta : delta) * 0.1538f);
+            }
+            /* ↑↑↑ 新增结束 ↑↑↑ */
+
+
 
             const float counts_per_rev = 1040.0f;
             float actual_rpm = fabsf((float)delta) * 60.0f / (counts_per_rev * dt);
@@ -157,6 +218,10 @@ void StartChassisCtrlTask(void *argument) {
             HAL_GPIO_WritePin(dir_ports[i], dir_pins[i], direction);
             __HAL_TIM_SET_COMPARE(&htim1, channels[i], compare);
         }
+
+        /* ↓↓↓ 新增：状态机跟底盘同一个 10ms 节拍，放在一拍的最后推进 ↓↓↓ */
+        if (s_auto_mode != 0U) { Auto_Task(); }   /* 只写 s_auto_*，下一拍 139 行读走 */
+        /* ↑↑↑ 新增结束 ↑↑↑ */
 
         osDelay(10U);
     }

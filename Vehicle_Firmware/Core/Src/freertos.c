@@ -73,7 +73,6 @@ const osThreadAttr_t ArmServoCtrl_attributes = {
 
 /* Private function prototypes -----------------------------------------------*/
 /* USER CODE BEGIN FunctionPrototypes */
-
 /* USER CODE END FunctionPrototypes */
 
 void StartLoRaRxParseTask(void *argument);

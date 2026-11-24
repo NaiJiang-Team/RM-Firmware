@@ -11,8 +11,8 @@
 #define PI 3.1415926f
 
 #define WHEEL_RADIUS  0.02545f  // 麦轮半径，单位m
-#define HALF_LENGTH  0.07960f  // 半车长，单位m
-#define HALF_WIDTH    0.09021f  // 半车宽，单位m
+#define HALF_LENGTH  0.06650f  // 半车长，单位m
+#define HALF_WIDTH    0.09900f  // 半车宽，单位m
 
 # define  PWM_COUNTS  3600U
 

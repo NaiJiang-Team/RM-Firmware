@@ -34,7 +34,15 @@ enable_language(C ASM)
 # Create an executable object type
 add_executable(${CMAKE_PROJECT_NAME}
         Core/Inc/rc_rx.h
-        Core/Src/rc_rx.c)
+        Core/Src/rc_rx.c
+        Core/Inc/track.h
+        Core/Src/track.c
+        Core/Inc/chassis_ctrl.h
+        Core/Inc/auto_state.h
+        Core/Src/auto_state.c
+        Core/Inc/vision_simulation.h
+        Core/Src/vision_simulation.c
+)
 
 # Add STM32CubeMX generated sources
 add_subdirectory(cmake/stm32cubemx)
