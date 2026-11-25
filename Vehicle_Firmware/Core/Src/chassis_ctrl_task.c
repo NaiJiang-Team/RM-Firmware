@@ -22,20 +22,21 @@ extern osMessageQueueId_t RC_Queue;
 volatile uint32_t g_odom_mm = 0U;
 
 /* 自动模式的目标指令，-1000 ~ +1000，和摇杆同一量纲 */
-static int16_t s_auto_forward = 0;
-static int16_t s_auto_right   = 0;
-static uint8_t s_auto_mode    = 0U;   /* 1 = 自动，0 = 手动 */
+static int16_t s_auto_forward = 0;   /* 走多快 */
+static int16_t s_auto_turn    = 0;   /* 摆头：正负号决定往哪边摆 */
+static uint8_t s_auto_mode    = 0U;  /* 1 = 自动，0 = 手动 */
 
-void Chassis_Drive(int16_t forward, int16_t right)
+//循迹调用
+void Chassis_Drive(int16_t forward, int16_t turn)
 {
     s_auto_forward = forward;
-    s_auto_right   = right;
+    s_auto_turn    = turn;
 }
 
 void Chassis_EStop(void)
 {
     s_auto_forward = 0;
-    s_auto_right   = 0;
+    s_auto_turn    = 0;
 }
 //将接收到的摇杆数据具体转换成前后左右四个方向(注：目前只有四个平移方向 不存在‘左前’这种组合移动反向)
 static void chassis_mix(int16_t forward,int16_t right,
@@ -134,11 +135,30 @@ void StartChassisCtrlTask(void *argument) {
 
         if (s_auto_mode != 0U) {
             /* 自动模式：摇杆、A/D 全部屏蔽，只吃状态机给的量。
-               关键：不走 chassis_mix，它会把 forward/right 归零一个，
-               循迹就没法"边前进边横向修正"了。 */
-            Mecanum_Calculate(s_auto_right   / 1000.0f * 0.5f,
-                              s_auto_forward / 1000.0f * 0.5f,
-                              0.0f, target_rpm);
+               turn 走自转（摆头），right 走横移（只在对位时非 0）。
+
+               摆头量换算：wz = turn量 × 前进速度 × 10
+               转向半径 r = 1/10 = 10cm，只由这个系数决定。
+
+               为什么加到这里：急弯拐不过去 = 半径比赛道拐角还大。
+               麦轮的半径只能靠这个系数收，没有别的旋钮。
+
+               代价（麦轮的物理限制）：
+                 k = 半车长+半车宽 = 0.1655
+                 系数 6  → 内侧轮刚好停转，半径 16.5cm，最不打滑
+                 系数 8  → 内侧反转 1/3，半径 12.5cm
+                 系数 10 → 内侧反转 2/3，半径 10cm，开始滑 ← 现在
+                 系数 12 → 内侧反转 ≈ 前进量，严重打滑，车原地抖
+               再上就要牺牲抓地了。10 是"能过弯"和"不打滑"的临界。
+               前面的负号管方向：车朝线的反方向摆就把负号删掉。 */
+            {
+                float vy = s_auto_forward / 1000.0f * 0.5f;
+
+                Mecanum_Calculate(0.0f,
+                                  vy,
+                                  -(float)s_auto_turn / 1000.0f * fabsf(vy) * 10.0f,
+                                  target_rpm);
+            }
         } else {
             if (frame.online &&
             HAL_GetTick() - last_frame_ms < RC_TIMEOUT_MS) {
@@ -180,7 +200,15 @@ void StartChassisCtrlTask(void *argument) {
 
             /* ↓↓↓ 新增 4 行：只累加 1 号轮（TIM2），四个轮子加起来会 4 倍 ↓↓↓ */
             if (i == 0U) {
-                g_odom_mm += (uint32_t)((float)(delta < 0 ? -delta : delta) * 0.1538f);
+                /* 每计数走多少 mm。
+                   轮子周长 2π × 0.02545 = 159.9mm。
+                   标称 1040 计数/圈 → 159.9/1040 = 0.1538mm/计数，
+                   但实测编码器每圈只有约 208 个计数（速度差 5 倍就是这个
+                   原因），所以真实值 = 159.9/208 = 0.769mm/计数。
+                   用 0.1538 会让里程少算 5 倍：真走 1 米，显示 200mm。
+                   ⚠ 这个 0.769 是从速度差反推的，还没实测验证过：
+                     推车走 1 米（拿卷尺量），看 g_odom_mm 是 1000 就对了。 */
+                g_odom_mm += (uint32_t)((float)(delta < 0 ? -delta : delta) * 0.769f);
             }
             /* ↑↑↑ 新增结束 ↑↑↑ */
 

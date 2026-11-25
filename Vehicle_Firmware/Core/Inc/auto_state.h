@@ -5,13 +5,12 @@
 
 typedef enum {
     AUTO_WAIT_START = 0,
-    AUTO_GET_ROUTE,
-    AUTO_GOTO_LINE,
+    AUTO_START,          /* 起步直行，直到压上起跑线又走过去 */
+    AUTO_SELECT,         /* 按视觉给的 1/2/3 强行偏一下车头 */
     AUTO_TRACE1,
     AUTO_LOOP,
     AUTO_TO_TUNNEL,
     AUTO_WAIT_GREEN,
-    AUTO_PASS_TUNNEL,
     AUTO_TRACE2,
     AUTO_STOP,
     AUTO_FAIL

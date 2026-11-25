@@ -7,23 +7,29 @@
 #include "stdint.h"
 
 #define KP1 25.0f
-#define KI1 5.0f
+#define KI1 3.0f
 #define KD1 0.0f
 
 #define KP2 25.0f
-#define KI2 5.0f
+#define KI2 3.0f
 #define KD2 0.0f
 
 #define KP3 25.0f
-#define KI3 5.0f
+#define KI3 3.0f
 #define KD3 0.0f
 
 #define KP4 25.0f
-#define KI4 5.0f
+#define KI4 3.0f
 #define KD4 0.0f
 
 #define MAX_OUTPUT 1800.0f
-#define MAX_INTE 1000.0f
+/* 积分限幅 300（占 2800 的 10.7%）。
+   原来是 1000（36%）：速度 35 时前馈只要 98（3.5%），积分却是它的 10 倍，
+   车就靠积分在跑，而且一路加速顶到限幅 —— 这就是"越跑越快"。
+   300 的取法：比前馈大得多（积分还能正常工作、消稳态误差），
+   但又不足以让车脱离前馈自己乱跑。速度上限落在 14% 占空比附近。
+   想更快可以往上给到 500；但别回到 1000。 */
+#define MAX_INTE 300.0f
 typedef struct {
     float kp;
     float ki;

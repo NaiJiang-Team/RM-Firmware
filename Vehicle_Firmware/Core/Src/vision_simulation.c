@@ -12,13 +12,13 @@
 #include "vision_simulation.h"
 #include "main.h"
 
-static uint8_t  s_route       = 1U;     /* 先写死 1 号线 */
+static uint8_t  s_route       = 2U;     /* 2 = 直行不偏，调循迹时用这个 */
 static uint8_t  s_route_ready = 1U;
 static uint32_t s_light_t0    = 0U;
 
 void Vision_Init(void)
 {
-    s_route       = 1U;        /* ← 现场改这里试 2 号、3 号 */
+    s_route       = 2U;        /* ← 现场改这里试 2 号、3 号 */
     s_route_ready = 1U;
     s_light_t0    = HAL_GetTick();
 }
@@ -44,4 +44,19 @@ uint8_t Vision_GetLight(void)
     if (t < 4000U)      { return LIGHT_RED;    }
     else if (t < 8000U) { return LIGHT_GREEN;  }
     else                { return LIGHT_YELLOW; }
+}
+
+/*
+ * 模拟版：假装"眼睛还没看到红绿灯"。
+ *
+ * 所以现在这一版，车会一路循迹穿过隧道、一直走到赛道尽头，
+ * 中途不停车 —— 正好用来验"线能不能走完"，不会被等灯打断。
+ *
+ * OpenMV 接上 UART4 之后，这个函数改成：
+ *     return (串口这一帧里有没有 R/G/Y 目标) ? 1U : 0U;
+ * 状态机一行都不用动。
+ */
+uint8_t Vision_LightSeen(void)
+{
+    return 0U;
 }

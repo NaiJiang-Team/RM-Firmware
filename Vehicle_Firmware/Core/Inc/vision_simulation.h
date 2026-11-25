@@ -18,4 +18,9 @@ uint8_t Vision_GetLight(void);
 void    Vision_ResetLight(void);
 uint8_t Vision_RouteReady(void);
 
+/* 1 = 眼睛看到红绿灯了 = 到洞口了。
+   状态机靠这个判断"停车等灯"，不靠任何距离/时间。
+   以后 OpenMV 接上，这里改成"帧里有红/绿/黄目标"即可，状态机不用动。 */
+uint8_t Vision_LightSeen(void);
+
 #endif

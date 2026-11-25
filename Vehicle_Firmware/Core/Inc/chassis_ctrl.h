@@ -6,8 +6,8 @@
 
 #include <stdint.h>
 
-/* 自动模式给底盘下命令，量纲 -1000 ~ +1000，行进坐标系 */
-void Chassis_Drive(int16_t forward, int16_t right);
+/* 自动模式：边走边摆头。forward = 走多快，turn = 车头往哪摆，都是 -1000 ~ +1000 */
+void Chassis_Drive(int16_t forward, int16_t turn);
 
 /* 立刻停车 */
 void Chassis_EStop(void);

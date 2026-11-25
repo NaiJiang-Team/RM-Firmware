@@ -9,31 +9,25 @@
 /* 车身朝向：-1 = 车倒着跑（车头朝地图外，车尾朝赛道） */
 #define BODY_DIR          (-1)
 
-/* 速度，行进坐标系，-1000~+1000 */
-#define BASE_SPEED        600     /* 循迹基础速度 */
-#define LOOP_SPEED        420     /* 圆环里减速到 70% */
-#define TUNNEL_SPEED      600     /* 过隧道速度：必须在绿灯+黄灯窗口内走完 */
+/* 速度，行进坐标系，-1000~+1000
+   注意：这里不是"指令/1000 × 0.266 m/s"那种线性换算，实测对不上。
+   编码器每圈实际计数比代码里写的 1040 少，PID 看到的转速偏小，
+   于是一路上压，实际跑得比算出来的快得多。而且低速段和高速段
+   不成比例（高速时电机会先撞到自己的极限）。
+   ↓ 这一行以下面这条实测为准，别的都是猜：
+       BASE_SPEED 70 ≈ 9.2 cm/s → 5.5m 约 60 秒（线下的秒表值） */
+#define BASE_SPEED        90     /* 循迹基础速度 */
+#define LOOP_SPEED        70   /* 圆环里再慢一点 */
 
-/* 转向到横向的换算：横向阻力大，turn 要打折 */
-#define RIGHT_GAIN        0.55f
+/* 选路偏转量：±1000 的 30% */
+#define SELECT_TURN       300
 
-/* 时间/次数 */
-#define GOTO_LINE_MS      3000U   /* 开环对位最长时间 */
-#define GOTO_MIN_MS        800U   /* 对位开始后 0.8 秒内不判断"看见线" */
-#define GOTO_DRIFT        300     /* 对位时的前进量 */
-#define GOTO_SIDE         350     /* 对位时的横移量 */
-#define FORK_FRAMES       3U      /* 分叉连续 3 帧才算 */
-#define LOST_FRAMES       5U      /* 丢线连续 5 帧才算（洞口判断） */
-#define TRACE1_START_MS   2000U   /* TRACE1 开始后 2 秒内不查分叉 */
-#define TRACE1_MAX_MS     30000U  /* TRACE1 兜底超时 */
-#define TRACE_LOST_FAIL   200U    /* TRACE1 连续丢线 200 帧(2秒) = 脱轨 */
-#define LOOP_MASK_MS      11000U  /* 圆环屏蔽时间 = 绕一圈实测 - 1 秒 */
-#define LOOP_MAX_MS       20000U  /* 圆环兜底超时 */
-#define TO_TUNNEL_MAX_MS  15000U  /* 到洞口兜底：15 秒没丢线也当到洞口 */
-#define TUNNEL_MM         550U    /* 洞 300 + 车长 250 */
-#define TUNNEL_TIMEOUT_MS 4000U   /* 过隧道时间兜底 */
-#define TRACE2_MM         800U    /* 第二段距离，现场量 */
-#define TRACE2_BLIND_FRAMES 50U   /* 出隧道后最多 0.5 秒没见到线就强行循迹 */
+/* 时间 */
+#define START_MAX_MS      3000U   /* 起步直行保险：3 秒还没压到线也往下走 */
+#define SELECT_MS         1200U   /* 选路偏转保持多久，现场调 */
+#define LOST_MS           1500U   /* 循迹中丢线，让它自己找这么久；还找不到才当到洞口 */
+#define TO_TUNNEL_MAX_MS  15000U  /* 到洞口兜底：15 秒还没到也当到了 */
+#define TUNNEL_MM         800U    /* 圆环出口分叉 → 洞口的距离，现场拿尺子量 */
 #define TOTAL_MAX_MS      60000U  /* 60 秒总超时，到点强制停 */
 
 /* ==================== 内部状态 ==================== */
@@ -41,17 +35,21 @@
 static AutoState_t s_state     = AUTO_WAIT_START;
 static uint32_t    s_state_ms  = 0U;
 static uint32_t    s_start_ms  = 0U;
-static uint8_t     s_route     = 2U;
-static uint8_t     s_fork_cnt  = 0U;
-static uint8_t     s_lost_cnt  = 0U;
+static uint32_t    s_lost_ms   = 0U;      /* 开始丢线的时刻，0 = 现在没丢 */
+static uint8_t     s_route     = 2U;      /* 视觉给的路线号 1/2/3 */
+static uint8_t     s_fork_cleared = 0U;   /* 脚下那个分叉（起跑线/圆环入口/出口）已经过去 */
+static uint8_t     s_seen_line    = 0U;   /* 已经见过线 */
 static uint8_t     s_last_light = LIGHT_RED;   /* 上一帧灯色，用来抓"刚变绿"的那一刻 */
+static uint32_t    s_odom_start = 0U;     /* 量洞口距离的起点里程 */
 
 static void Enter(AutoState_t naijiang)
 {
     s_state    = naijiang;
     s_state_ms = HAL_GetTick();  //时间戳
-    s_fork_cnt = 0U;
-    s_lost_cnt = 0U;
+    s_lost_ms  = 0U;
+    s_fork_cleared = 0U;
+    s_seen_line    = 0U;
+    s_odom_start   = 0U;
 }
 
 static uint32_t Elapsed(void)   //计算时间
@@ -59,13 +57,22 @@ static uint32_t Elapsed(void)   //计算时间
     return HAL_GetTick() - s_state_ms;
 }
 
-/* 行进坐标系 → 车体坐标系，倒着跑的核心 */
+/* 循迹：边走边摆头。
+   base  = 走多快，turn = 车头往哪摆（来自 Track_Control，±1000）
+   只有"走"要乘 BODY_DIR（车倒着跑）；摆头方向不受车头朝向影响，
+   它只跟探头装法有关，那个符号在底盘任务里，这里不要碰。
+
+   ★ 转弯自动减速：转向量越大，前进越慢。
+     直线（turn≈0）保持原速；满舵时前进降到 40%。
+     这样弯里车头拧得动、惯性小、出弯不容易冲出去。
+     注意它不改变转弯半径（wz 是按前进速度算的，一起变小），
+     只是让"转这段弧"花的时间更长，走得更稳。 */
 static void Drive(int16_t base, int16_t turn)
 {
-    int16_t right = (int16_t)((float)turn * RIGHT_GAIN);
+    int16_t at = (turn < 0) ? (int16_t)(-turn) : turn;
+    int16_t b  = (int16_t)((int32_t)base * (1000 - (at * 3) / 5) / 1000);
 
-    Chassis_Drive((int16_t)(base  * BODY_DIR),
-                  (int16_t)(right * BODY_DIR));
+    Chassis_Drive((int16_t)(b * BODY_DIR), turn);
 }
 
 /* ==================== 对外接口 ==================== */
@@ -76,10 +83,11 @@ void Auto_Start(void)
     Track_Init();
     Vision_Init();
 
-    s_route    = Vision_GetRoute();
+    /* 视觉给的 1/2/3；还没准备好就按 2（直行）处理 */
+    s_route    = (Vision_RouteReady() != 0U) ? Vision_GetRoute() : 2U;
     s_start_ms = HAL_GetTick();
 
-    Enter(AUTO_GET_ROUTE);
+    Enter(AUTO_START);
 }
 
 void Auto_Abort(void)
@@ -116,92 +124,93 @@ void Auto_Task(void)
         Chassis_EStop();
         break;
 
-    /* ---------- 1. 拿路线号 ---------- */
-    case AUTO_GET_ROUTE:
-        if (Vision_RouteReady() != 0U) {
-            s_route = Vision_GetRoute();
-            Enter(AUTO_GOTO_LINE);
-        } else if (Elapsed() > 2000U) {
-            Enter(AUTO_FAIL);
+    /* ---------- 1. 起步：灯全灭，先直着往前找线 ---------- */
+    case AUTO_START:
+        Drive(BASE_SPEED, 0);
+
+        if (Track_OnLineSeen() != 0U) {
+            s_seen_line = 1U;        /* 压到起跑线了 */
+        }
+        /* 压上线、又把它走完（脚下不再是一大片黑）= 到选路区了 */
+        if ((s_seen_line != 0U) && (Track_IsFork() == 0U)) {
+            Enter(AUTO_SELECT);
+        } else if (Elapsed() > START_MAX_MS) {
+            Enter(AUTO_SELECT);      /* 保险：一直没压到线也往下走 */
         }
         break;
 
-    /* ---------- 2. 开环对位：按路线号横移 ----------
-       路线号只在这里用一次，之后再也不看它 */
-    case AUTO_GOTO_LINE:
+    /* ---------- 2. 选路：视觉给 1 就往左偏，3 往右偏，2 直行 ---------- */
+    case AUTO_SELECT:
         if (s_route == 1U) {
-            Drive(GOTO_DRIFT, +GOTO_SIDE);
+            Drive(BASE_SPEED, -SELECT_TURN);   /* 车头往左 */
         } else if (s_route == 3U) {
-            Drive(GOTO_DRIFT, -GOTO_SIDE);
+            Drive(BASE_SPEED, +SELECT_TURN);   /* 车头往右 */
         } else {
-            Drive(GOTO_DRIFT, 0);
+            Drive(BASE_SPEED, 0);              /* 2 号：直着走 */
         }
 
-        /* 前 GOTO_MIN_MS 内不判断"看见线"。
-           起点那块地上本来就可能压着起跑线，
-           如果不屏蔽，一进这个状态就立刻跳走，横移一步都没做，
-           路线 1/3 就选错了 —— 第一段 4 分直接没了。 */
-        if (Elapsed() < GOTO_MIN_MS) {
+        if (Elapsed() > SELECT_MS) {
+            Enter(AUTO_TRACE1);                /* 偏完了，交回循迹 */
+        }
+        break;
+
+    /* ---------- 3. 循迹（一直跟线走） ---------- */
+    case AUTO_TRACE1:
+        /* 选路刚结束那一下可能还没压到线，先直着找，别当成"丢线到洞口" */
+        if (s_seen_line == 0U) {
+            Drive(BASE_SPEED, 0);
+            if (Track_OnLineSeen() != 0U) {
+                s_seen_line = 1U;
+            }
             break;
         }
 
-        if (Track_IsOnLine() != 0U) {
-            Chassis_EStop();
-            Enter(AUTO_TRACE1);
-        } else if (Elapsed() > GOTO_LINE_MS) {
-            Enter(AUTO_TRACE1);       /* 没看到线也往前走，别卡死 */
-        }
-        break;
-
-    /* ---------- 3. 第一段循迹 ---------- */
-    case AUTO_TRACE1:
         Drive(BASE_SPEED, (int16_t)Track_Control());
 
-        /* 分叉检测（开始 2 秒内不查，避开起步抖动） */
-        if (Elapsed() > TRACE1_START_MS) {
-            if (Track_IsFork() != 0U) { s_fork_cnt++; }
-            else                      { s_fork_cnt = 0U; }
-
-            if (s_fork_cnt >= FORK_FRAMES) {
-                Enter(AUTO_LOOP);
-                break;
-            }
+        /* 第一步：发车时探头正压在起跑线上，那是个横线，会被当成"分叉"。
+           所以先等脚下这个分叉过去（Track_IsFork() 变 0），
+           之后看到的分叉才是真的分叉。全程看传感器，不看时间。 */
+        if (Track_IsFork() == 0U) {
+            s_fork_cleared = 1U;
         }
-
-        /* 兜底：太久了还没分叉，直接往下走 */
-        if (Elapsed() > TRACE1_MAX_MS) {
-            Enter(AUTO_TO_TUNNEL);
+        if ((s_fork_cleared != 0U) && (Track_ForkSeen() != 0U)) {
+            Enter(AUTO_LOOP);       /* 分叉 = 圆环入口 */
             break;
         }
 
-        /* 真脱轨才停 */
-        if (Track_IsLost() != 0U) { s_lost_cnt++; }
-        else                      { s_lost_cnt = 0U; }
-
-        if (s_lost_cnt > TRACE_LOST_FAIL) {
-            Enter(AUTO_FAIL);
+        /* 丢线：不要立刻停车。
+           Track_Control() 在脱线时会保持上次的方向、还放大 1.5 倍，
+           车会自己把线找回来。所以先让它找，丢够 LOST_MS 还找不到，
+           才认"线到头了 = 到隧道口"。 */
+        if (Track_IsLost() != 0U) {
+            if (s_lost_ms == 0U) {
+                s_lost_ms = HAL_GetTick();          /* 刚开始丢，记时刻 */
+            } else if ((HAL_GetTick() - s_lost_ms) > LOST_MS) {
+                Chassis_EStop();
+                Vision_ResetLight();
+                Enter(AUTO_WAIT_GREEN);
+            }
+        } else {
+            s_lost_ms = 0U;                          /* 找回来了 */
         }
         break;
 
-    /* ---------- 4. 圆环：绕一圈 ---------- */
+    /* ---------- 2. 圆环：一个进分叉，一个出分叉 ---------- */
     case AUTO_LOOP:
         Drive(LOOP_SPEED, (int16_t)Track_Control());
 
-        /* 兜底超时 */
-        if (Elapsed() > LOOP_MAX_MS) {
-            Enter(AUTO_TO_TUNNEL);
-            break;
+        /* 第一步：先把"进圈那个分叉"走完。
+           刚进圈时车还压在入口分叉上，得等它过去，
+           否则第一个看到的分叉就是入口自己，一进圈就退出来了。 */
+        if (Track_IsFork() == 0U) {
+            s_fork_cleared = 1U;
+        }
+        if (s_fork_cleared == 0U) {
+            break;              /* 还在入口分叉上 */
         }
 
-        /* 先屏蔽 LOOP_MASK_MS，防止进圈瞬间就误判出口 */
-        if (Elapsed() < LOOP_MASK_MS) {
-            break;
-        }
-
-        if (Track_IsFork() != 0U) { s_fork_cnt++; }
-        else                      { s_fork_cnt = 0U; }
-
-        if (s_fork_cnt >= FORK_FRAMES) {
+        /* 第二步：入口已经过去，再遇到确认的分叉就是出口 */
+        if (Track_ForkSeen() != 0U) {
             Enter(AUTO_TO_TUNNEL);
         }
         break;
@@ -210,19 +219,17 @@ void Auto_Task(void)
     case AUTO_TO_TUNNEL:
         Drive(BASE_SPEED, (int16_t)Track_Control());
 
-        if (Track_IsLost() != 0U) { s_lost_cnt++; }
-        else                      { s_lost_cnt = 0U; }
-
-        if (s_lost_cnt >= LOST_FRAMES) {     /* 洞口前没线了 */
+        /* 线是从起点一直连到终点的，洞口没有任何"线断开"的特征，
+           所以不判丢线、也不算距离 —— 等眼睛看到红绿灯就停车。
+           红绿灯就挂在洞口，看到它 = 到洞口。 */
+        if (Vision_LightSeen() != 0U) {
             Chassis_EStop();
-            Vision_ResetLight();             /* 仅模拟版需要，见下方说明 */
+            Vision_ResetLight();             /* 灯序从现在重新计时 */
             Enter(AUTO_WAIT_GREEN);
             break;
         }
 
-        /* 兜底：如果一直能看到线（隧道口前那段黑线没断、或者根本
-           没走到洞口），这个状态会永远卡住，一直跑到 60 秒总超时。
-           所以给一个 15 秒上限，到点就当成"到洞口了"停车等灯。 */
+        /* 兜底：视觉一直没报，别真的跑到 60 秒 */
         if (Elapsed() > TO_TUNNEL_MAX_MS) {
             Chassis_EStop();
             Vision_ResetLight();
@@ -237,49 +244,27 @@ void Auto_Task(void)
             uint8_t light = Vision_GetLight();
 
             /* 必须等"刚变绿"的那一帧才起步。
-               绿灯只有 3~5 秒，过隧道 460mm 在 TUNNEL_SPEED=550
-               下要 3.1 秒。如果等绿灯亮了 3 秒才走，还没进洞就变红，
-               按规则"未完全进入隧道前变为红灯则不得分"，这 4 分直接没。
-               所以看到"上一帧不是绿、这一帧是绿"才启动。 */
+               绿灯只有 3~5 秒，看到"上一帧不是绿、这一帧是绿"就走。 */
             if ((light == LIGHT_GREEN) && (s_last_light != LIGHT_GREEN)) {
-                CHASSIS_ODOM_CLEAR();
-                Enter(AUTO_PASS_TUNNEL);
+                Enter(AUTO_TRACE2);       /* 隧道里有线，绿灯一亮直接循迹穿过去 */
             }
             s_last_light = light;
         }
         break;
 
-    /* ---------- 7. 过隧道：关循迹，编码器定距 ---------- */
-    case AUTO_PASS_TUNNEL:
-        Drive(TUNNEL_SPEED, 0);          /* 不用 PID，直着走 */
-
-        if (g_odom_mm >= TUNNEL_MM) {
-            Chassis_EStop();
-            CHASSIS_ODOM_CLEAR();
-            Enter(AUTO_TRACE2);
-        } else if (Elapsed() > TUNNEL_TIMEOUT_MS) {
-            Chassis_EStop();
-            CHASSIS_ODOM_CLEAR();
-            Enter(AUTO_TRACE2);          /* 编码器卡住也要往下走 */
-        }
-        break;
-
-    /* ---------- 8. 第二段循迹 ---------- */
+    /* ---------- 7. 第二段循迹：一直跟线走，线到头就停 ---------- */
     case AUTO_TRACE2:
-        /* 刚从隧道出来时传感器还没看到线。这时候如果直接用
-           Track_Control()，它返回的是"隧道前最后一个误差"，
-           车会斜着冲出去。所以先直行，看到线才开始循迹。 */
-        if (Track_IsOnLine() != 0U) {
-            s_lost_cnt = 0U;                        /* 见到线，清掉未上线计数 */
+        /* 绿灯刚亮时车还停在洞口前，前面就是线，直接循迹。
+           万一那一刻正好在断线上（全白），先直行，压到线立刻接管。 */
+        if (Track_OnLineSeen() != 0U) {
+            s_seen_line = 1U;
             Drive(BASE_SPEED, (int16_t)Track_Control());
-        } else if (s_lost_cnt < TRACE2_BLIND_FRAMES) {
-            s_lost_cnt++;                           /* 还没看到线，先直行 */
-            Drive(BASE_SPEED, 0);
         } else {
-            Drive(BASE_SPEED, (int16_t)Track_Control());   /* 太久没线，正常循迹兜底 */
+            Drive(BASE_SPEED, 0);
         }
 
-        if (g_odom_mm >= TRACE2_MM) {
+        /* 见过线之后又丢线 = 线到头了 */
+        if ((s_seen_line != 0U) && (Track_LostSeen() != 0U)) {
             Chassis_EStop();
             Enter(AUTO_STOP);
         }
