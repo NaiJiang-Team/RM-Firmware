@@ -8,6 +8,8 @@ typedef enum {
     AUTO_START,          /* 起步直行，直到压上起跑线又走过去 */
     AUTO_SELECT,         /* 按视觉给的 1/2/3 强行偏一下车头 */
     AUTO_TRACE1,
+    AUTO_CORNER_ALIGN,   /* 判定到直角：先直行，直到探头全白（车身中心到拐点） */
+    AUTO_CORNER_TURN,    /* 原地固定转 90 度，转完直接回 AUTO_TRACE1 */
     AUTO_LOOP,
     AUTO_TO_TUNNEL,
     AUTO_WAIT_GREEN,

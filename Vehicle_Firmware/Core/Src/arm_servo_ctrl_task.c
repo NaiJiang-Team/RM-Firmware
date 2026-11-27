@@ -9,7 +9,7 @@ void StartArmServoCtrlTask(void *argument)
     /* USER CODE BEGIN StartArmServoCtrlTask */
 
     for (;;) {
-        osDelay(1);
+        osDelay(10);
     }
     /* USER CODE END StartArmServoCtrlTask */
 }

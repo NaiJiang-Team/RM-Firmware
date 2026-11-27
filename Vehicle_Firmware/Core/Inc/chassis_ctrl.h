@@ -9,13 +9,12 @@
 /* 自动模式：边走边摆头。forward = 走多快，turn = 车头往哪摆，都是 -1000 ~ +1000 */
 void Chassis_Drive(int16_t forward, int16_t turn);
 
+/* 自动模式：原地自转，不前进（直角弯专用）。
+   dir = +1 / -1，方向跟 Chassis_Drive 的 turn 正负一致。
+   左侧两轮一组、右侧两轮一组反着转，绕车身中心转。 */
+void Chassis_Spin(int16_t dir);
+
 /* 立刻停车 */
 void Chassis_EStop(void);
-
-/* 累计里程，单位 mm，只读 */
-extern volatile uint32_t g_odom_mm;
-
-/* 清零里程，切状态时用 */
-#define CHASSIS_ODOM_CLEAR()   do { g_odom_mm = 0U; } while (0)
 
 #endif

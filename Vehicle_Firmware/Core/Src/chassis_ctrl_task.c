@@ -18,12 +18,18 @@
 
 
 extern osMessageQueueId_t RC_Queue;
-/* 累计里程，单位 mm。只有这个任务写，别人只读 */
-volatile uint32_t g_odom_mm = 0U;
+
+/* 自转"间歇"参数：每 SPIN_CYCLE 拍里，前 SPIN_ON 拍给转速，其余拍停。
+   3/2 = 平均 2/3 速（现在）；3/1 = 1/3 速（很慢）；2/1 = 1/2 速。
+   每拍 10ms，停的那一拍感觉不到，但整体会明显变慢。 */
+#define SPIN_CYCLE   3U
+#define SPIN_ON      2U
 
 /* 自动模式的目标指令，-1000 ~ +1000，和摇杆同一量纲 */
 static int16_t s_auto_forward = 0;   /* 走多快 */
 static int16_t s_auto_turn    = 0;   /* 摆头：正负号决定往哪边摆 */
+static int16_t s_auto_spin    = 0;   /* 0 = 正常走，±1 = 原地自转 */
+static uint8_t s_spin_ph      = 0U;  /* 间歇自转的相位，0 ~ SPIN_CYCLE-1 */
 static uint8_t s_auto_mode    = 0U;  /* 1 = 自动，0 = 手动 */
 
 //循迹调用
@@ -31,12 +37,24 @@ void Chassis_Drive(int16_t forward, int16_t turn)
 {
     s_auto_forward = forward;
     s_auto_turn    = turn;
+    s_auto_spin    = 0;              /* 恢复正常走法 */
+    s_spin_ph      = 0U;             /* 退出自转，间歇相位清零 */
+}
+
+/* 原地自转：前进量清 0，四个轮子左右两组反着转 */
+void Chassis_Spin(int16_t dir)
+{
+    s_auto_forward = 0;
+    s_auto_turn    = 0;
+    s_auto_spin    = (dir > 0) ? 1 : -1;
 }
 
 void Chassis_EStop(void)
 {
     s_auto_forward = 0;
     s_auto_turn    = 0;
+    s_auto_spin    = 0;
+    s_spin_ph      = 0U;
 }
 //将接收到的摇杆数据具体转换成前后左右四个方向(注：目前只有四个平移方向 不存在‘左前’这种组合移动反向)
 static void chassis_mix(int16_t forward,int16_t right,
@@ -108,7 +126,7 @@ void StartChassisCtrlTask(void *argument) {
             /* 用 pressed（边沿）而不是 keys（电平），否则按住不放每秒切 5 次。
                按一下 L：进自动，同时开始 60 秒计时；
                再按一下 L：立刻停车，回手动。 */
-            if ((frame.pressed & RC_KEY_L) != 0U) {
+            if ((frame.pressed & RC_KEY_DOWN) != 0U) {
                 s_auto_mode = (s_auto_mode != 0U) ? 0U : 1U;
                 if (s_auto_mode != 0U) {
                     Auto_Start();
@@ -152,12 +170,43 @@ void StartChassisCtrlTask(void *argument) {
                再上就要牺牲抓地了。10 是"能过弯"和"不打滑"的临界。
                前面的负号管方向：车朝线的反方向摆就把负号删掉。 */
             {
-                float vy = s_auto_forward / 1000.0f * 0.5f;
+                if (s_auto_spin != 0) {
+                    /* 原地自转：vy = 0，只给 wz。
+                       左前/左后 = -k·wz，右前/右后 = +k·wz，
+                       左右两组反着转，绕车身中心转。
 
-                Mecanum_Calculate(0.0f,
-                                  vy,
-                                  -(float)s_auto_turn / 1000.0f * fabsf(vy) * 10.0f,
-                                  target_rpm);
+                       ★ 为什么要"间歇转"而不是把 wz 调小：
+                         反转侧占空比 = ratio × BACK_MAX(1100)，
+                         而 BACK_MAX 只有 FRONT_MAX(2800) 的 39%。
+                         wz 一低于 1.2，反转侧就掉到 13~14%，正好在直流
+                         电机死区（15~20%）里 —— 左半边两个轮子直接不动，
+                         变成"只有一边转"，车不转只会往前蹭。
+                       所以保持 wz=1.2 的力度（两边都有劲），
+                       靠"每 3 拍转 2 拍"把平均速度降到 2/3。
+                       每拍 10ms，停的那一拍只有 10ms，感觉不到顿挫。
+
+                       想更慢：SPIN_ON 改 1（平均 1/3 速）。
+                       想恢复全速：SPIN_ON 改 3 或 SPIN_CYCLE 改 1。 */
+                    s_spin_ph++;
+                    if (s_spin_ph >= SPIN_CYCLE) { s_spin_ph = 0U; }
+
+                    if (s_spin_ph < SPIN_ON) {
+                        Mecanum_Calculate(0.0f,
+                                          0.0f,
+                                          -(float)s_auto_spin * 1.2f,
+                                          target_rpm);
+                    } else {
+                        /* 停顿拍：目标转速全 0，PID 把 PWM 收到 0 */
+                        Mecanum_Calculate(0.0f, 0.0f, 0.0f, target_rpm);
+                    }
+                } else {
+                    float vy = s_auto_forward / 1000.0f * 0.5f;
+
+                    Mecanum_Calculate(0.0f,
+                                      vy,
+                                      -(float)s_auto_turn / 1000.0f * fabsf(vy) * 10.0f,
+                                      target_rpm);
+                }
             }
         } else {
             if (frame.online &&
@@ -197,22 +246,6 @@ void StartChassisCtrlTask(void *argument) {
             uint16_t count = (uint16_t)__HAL_TIM_GET_COUNTER(encoders[i]);
             int16_t delta = (int16_t)(uint16_t)(count - prev_count[i]);
             prev_count[i] = count;
-
-            /* ↓↓↓ 新增 4 行：只累加 1 号轮（TIM2），四个轮子加起来会 4 倍 ↓↓↓ */
-            if (i == 0U) {
-                /* 每计数走多少 mm。
-                   轮子周长 2π × 0.02545 = 159.9mm。
-                   标称 1040 计数/圈 → 159.9/1040 = 0.1538mm/计数，
-                   但实测编码器每圈只有约 208 个计数（速度差 5 倍就是这个
-                   原因），所以真实值 = 159.9/208 = 0.769mm/计数。
-                   用 0.1538 会让里程少算 5 倍：真走 1 米，显示 200mm。
-                   ⚠ 这个 0.769 是从速度差反推的，还没实测验证过：
-                     推车走 1 米（拿卷尺量），看 g_odom_mm 是 1000 就对了。 */
-                g_odom_mm += (uint32_t)((float)(delta < 0 ? -delta : delta) * 0.769f);
-            }
-            /* ↑↑↑ 新增结束 ↑↑↑ */
-
-
 
             const float counts_per_rev = 1040.0f;
             float actual_rpm = fabsf((float)delta) * 60.0f / (counts_per_rev * dt);
