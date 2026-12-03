@@ -1,0 +1,651 @@
+diff --git a/Vehicle_Firmware/Core/Inc/auto_state.h b/Vehicle_Firmware/Core/Inc/auto_state.h
+index 6a57126..af6e594 100644
+--- a/Vehicle_Firmware/Core/Inc/auto_state.h
++++ b/Vehicle_Firmware/Core/Inc/auto_state.h
+@@ -10,9 +10,8 @@ typedef enum {
+     AUTO_TRACE1,
+     AUTO_CORNER_ALIGN,   /* 判定到直角：先直行，直到探头全白（车身中心到拐点） */
+     AUTO_CORNER_TURN,    /* 原地固定转 90 度，转完直接回 AUTO_TRACE1 */
+-    AUTO_LOOP,
+-    AUTO_TO_TUNNEL,
+-    AUTO_WAIT_GREEN,
++    AUTO_LOOP,           /* 圆环：往里拐 → 绕环 → 往外切 */
++    AUTO_WAIT_GREEN,     /* 隧道口干等绿灯 */
+     AUTO_TRACE2,
+     AUTO_STOP,
+     AUTO_FAIL
+diff --git a/Vehicle_Firmware/Core/Inc/track.h b/Vehicle_Firmware/Core/Inc/track.h
+index 9803255..fc76a6d 100644
+--- a/Vehicle_Firmware/Core/Inc/track.h
++++ b/Vehicle_Firmware/Core/Inc/track.h
+@@ -82,6 +82,24 @@ typedef struct
+    可能超出直角黑区长度 → 那时要按速度把这个值除以 2~3。 */
+ #define TR_SIDE_FRAMES      10U
+ 
++/* ---------- 圆环入口判定：中间那路 + 最外那一路同时压线 ----------
++   条件是"两边黑、中间必须白"：
++     s3 + s1 亮、s2 是白的  →  s1 那一侧张开
++     s3 + s5 亮、s4 是白的  →  s5 那一侧张开
++
++   两条硬约束：
++   1) 中间那个空档是关键。选路口 / 三条合并点都是五路全压，
++      那时候 s2/s4 一定是黑的，所以永远不会被误判成圆环入口，
++      不需要再靠"现在走到哪个阶段"去做隔离。
++   2) **左右只能有一边张开**。三条路合并那种对称图形会把
++      s1+s3+s5 一起点亮，两边同时成立，但那是合并点不是圆环，
++      这种情况直接作废，不计数。
++
++   为什么要连续 5 帧（50ms）：线斜着扫进来时会依次经过 s1→s2→s3，
++   中间会有几帧出现"s1 和 s3 同时亮、s2 正好落在探头缝里"，
++   要求 5 帧才能把这个假信号滤掉。 */
++#define TR_RING_FRAMES      5U
++
+ /* ---------- 对外状态 ---------- */
+ extern volatile Track_Sensor_t g_tr;        /* 5 路电平，1=压黑线 */
+ extern volatile float          g_tr_error;  /* -2.0 ~ +2.0 */
+@@ -99,9 +117,8 @@ uint8_t Track_IsFork(void);      /* 1 = 四路以上压线，疑似分叉 */
+ uint8_t Track_IsOnLine(void);    /* 1 = 至少一路压线 */
+ 
+ /* 确认过的信号：连续几帧都成立才算（每 10ms 的 Track_Read 推进一帧）
+-   状态机用这三个，不要自己再数帧 */
++   状态机用这几个，不要自己再数帧 */
+ uint8_t Track_OnLineSeen(void);  /* 连续 5 帧看到线   = 50ms */
+-uint8_t Track_ForkSeen(void);    /* 连续 3 帧压 4 路以上 = 30ms */
+ uint8_t Track_LostSeen(void);    /* 连续 5 帧全白     = 50ms */
+ 
+ /* 直角判定：最左边连续压 2~3 路，或者最右边连续压 2~3 路。
+@@ -114,6 +131,15 @@ uint8_t Track_SideHit(void);
+    用它定方向，不要用 g_tr_error 的符号（加权值会抖）。 */
+ int8_t  Track_SideDir(void);
+ 
++/* 圆环入口：中间 + 最外同时压线、中间隔的那路是白的，连续 TR_RING_FRAMES 帧成立。
++   五路全压（选路口、三条合并点）不会触发。 */
++uint8_t Track_RingSeen(void);    /* 1 = 到圆环入口了 */
++
++/* 圆环在哪一边：Track_RingSeen() 成立时有效。
++   +1 = s1 那一侧亮（s1 装在车体右侧），-1 = s5 那一侧亮（车体左侧），0 = 还没定。
++   状态机拿它直接当转向量用：+1 就往 s1 那侧打，-1 往 s5 那侧打。 */
++int8_t  Track_RingDir(void);
++
+ #ifdef __cplusplus
+ }
+ #endif
+diff --git a/Vehicle_Firmware/Core/Src/auto_state.c b/Vehicle_Firmware/Core/Src/auto_state.c
+index 850180f..09b42c2 100644
+--- a/Vehicle_Firmware/Core/Src/auto_state.c
++++ b/Vehicle_Firmware/Core/Src/auto_state.c
+@@ -14,12 +14,11 @@
+ #define LOOP_SPEED        75    /* 圆环里再慢一点 */
+ 
+ 
+-/* 选路偏转量：±1000 的 30% */
+-#define SELECT_TURN       300
++/* 选路：5 路全压连续这么多帧，才算真的到了选路的横线口 */
++#define SELECT_ALL_FRAMES  3U
+ 
+ 
+ #define START_MAX_MS      3000U   /* 起步直行找线，3 秒还没压到线就往下走 */
+-#define SELECT_MS         1200U   /* 选路偏转保持多久 */
+ #define TOTAL_MAX_MS      60000U  /* 规则：60 秒总超时，到点强制停 */
+ 
+ 
+@@ -28,30 +27,43 @@
+ /* 全白之后还要再往前送多少帧 */
+ #define CORNER_EXTRA_FRAMES  10U
+ 
++/* 圆环：往环内拐 / 往环外切 的偏转量（±1000 是满舵）
++   太小拐不进去、太大直接冲过环道，现场按实际环形从 400~800 里调 */
++#define RING_TURN         600
++
+ /* ==================== 内部状态 ==================== */
+ 
+ static AutoState_t s_state     = AUTO_WAIT_START;
+ static uint32_t    s_state_ms  = 0U;
+ static uint32_t    s_start_ms  = 0U;
+ static uint8_t     s_route     = 2U;      /* 视觉给的路线号 1/2/3 */
+-static uint8_t     s_fork_cleared = 0U;   /* 脚下那个分叉（起跑线/圆环入口/出口）已经过去 */
+ static uint8_t     s_seen_line    = 0U;   /* 已经见过线 */
+ static uint8_t     s_last_light = LIGHT_RED;   /* 上一帧灯色，用来抓"刚变绿"的那一刻 */
+ static int8_t      s_spin_dir  = 0;       /* 直角往哪边转：+1 / -1，触发那一刻定下来 */
+ static uint16_t    s_corner_ph = 0U;      /* 直角两步各自走到第几帧 */
+ static uint16_t    s_align_at  = 0U;      /* 走到全白时是第几帧，用来算"再送多远" */
+ static uint8_t     s_mid_cnt   = 0U;      /* 转的时候，中间三路连续看到线的帧数 */
++static uint8_t     s_all_cnt   = 0U;      /* 选路：5 路全压连续帧数 */
++static uint8_t     s_turn_clear = 0U;     /* 转的时候已经离开"原来那条线"了 */
++static int8_t      s_ring_dir  = 0;       /* 环在哪边：+1 左 / -1 右 */
++static uint8_t     s_loop_ph   = 0U;      /* 圆环三步：1 往里拐 / 2 绕环 / 3 往外切 */
++static uint8_t     s_ring_lock = 0U;      /* 刚出环，特征还没消失，先锁住不判 */
++static uint8_t     s_goal_ok   = 0U;      /* 已经出环，之后再遇到五路全压就是终点 */
++
++
+ 
+ static void Enter(AutoState_t naijiang)
+ {
+     s_state    = naijiang;
+     s_state_ms = HAL_GetTick();  //时间戳
+-    s_fork_cleared = 0U;
+     s_seen_line    = 0U;
+     s_last_light   = LIGHT_RED;   /* 换状态时把灯色记录复位，别拿上一个状态的 */
+     s_corner_ph    = 0U;          /* 直角两步的帧计数，换状态从 0 开始 */
+     s_align_at     = 0U;
+     s_mid_cnt      = 0U;
++    s_all_cnt      = 0U;
++    s_turn_clear   = 0U;
++    s_loop_ph      = 0U;          /* 圆环的三步每次换状态都从"没开始"算起 */
+ }
+ 
+ static uint32_t Elapsed(void)   //计算时间
+@@ -69,7 +81,7 @@ static uint32_t Elapsed(void)   //计算时间
+    连续 TR_SIDE_FRAMES 帧成立。
+    一旦成立，不要在这里直接转，而是跳到状态机：
+       ① AUTO_CORNER_ALIGN  直行，直到探头全白（再送一段，车身中心到拐点上）
+-      ② AUTO_CORNER_TURN   原地固定转 90°，转完直接回 AUTO_TRACE1
++      ② AUTO_CORNER_TURN   原地转，直到中间三路压到线，转完直接回 AUTO_TRACE1
+    为什么先往前送再转：拐角的黑块很大，判断成立的瞬间，车还在黑块上，
+    这时转是绕着黑块的边角转，转完车就偏出去半个车长。
+    往前送到"看不见黑线"，车身中心差不多压在拐点上，这时候转才落得准。
+@@ -114,6 +126,9 @@ void Auto_Start(void)
+     s_route    = (Vision_RouteReady() != 0U) ? Vision_GetRoute() : 2U;
+     s_start_ms = HAL_GetTick();
+ 
++    s_ring_lock = 0U;      /* Enter 不复位它，重新发车要手动清 */
++    s_goal_ok   = 0U;
++
+     Enter(AUTO_START);
+ }
+ 
+@@ -166,20 +181,47 @@ void Auto_Task(void)
+         }
+         break;
+ 
+-    /* ---------- 2. 选路：视觉给 1 就往左偏，3 往右偏，2 直行 ---------- */
++    /* ---------- 2. 选路：跟线走到 5 路全压的横线口，按视觉定方向，再旋转找线 ---------- */
+     case AUTO_SELECT:
+-        if (s_route == 1U) {
+-            Drive(BASE_SPEED, -SELECT_TURN);   /* 车头往左 */
+-        } else if (s_route == 3U) {
+-            Drive(BASE_SPEED, +SELECT_TURN);   /* 车头往右 */
++    {
++        /* 五路同时压黑 = 压在选路的横线上 */
++        uint8_t all = ((g_tr.s1 != 0U) && (g_tr.s2 != 0U) && (g_tr.s3 != 0U) &&
++                       (g_tr.s4 != 0U) && (g_tr.s5 != 0U)) ? 1U : 0U;
++
++        if (all != 0U) {
++            if (s_all_cnt < 255U) { s_all_cnt++; }
+         } else {
+-            Drive(BASE_SPEED, 0);              /* 2 号：直着走 */
++            s_all_cnt = 0U;
+         }
+ 
+-        if (Elapsed() > SELECT_MS) {
+-            Enter(AUTO_TRACE1);                /* 偏完了，交回循迹 */
++        /* 连续 SELECT_ALL_FRAMES 帧全压 = 真的压在横线上，不是抖一下 */
++        if (s_all_cnt >= SELECT_ALL_FRAMES) {
++            uint8_t route = Vision_GetRoute();      /* 这一刻问视觉 */
++
++            if (route == 1U)      { s_spin_dir = +1; }   /* 1 号：往左转 */
++            else if (route == 3U) { s_spin_dir = -1; }   /* 3 号：往右转 */
++            else                  { s_spin_dir = 0;  }   /* 2 号：直行不转 */
++
++            s_all_cnt = 0U;
++
++            if (s_spin_dir != 0) {
++                Chassis_EStop();
++                Enter(AUTO_CORNER_TURN);   /* 旋转，转到中间三路压到分支线为止 */
++            } else {
++                Enter(AUTO_TRACE1);        /* 2 号：直着穿过去，交回循迹 */
++            }
++            break;
++        }
++
++        /* 还没压上横线：跟着线走，别死直行被弯带偏
++           已经压上横线（在计数）：直着穿过去，这时候摆头没意义 */
++        if (all != 0U) {
++            Drive(BASE_SPEED, 0);
++        } else {
++            Drive(BASE_SPEED, (int16_t)Track_Control());
+         }
+         break;
++    }
+ 
+     /* ---------- 3. 循迹（一直跟线走） ---------- */
+     case AUTO_TRACE1:
+@@ -192,39 +234,64 @@ void Auto_Task(void)
+             break;
+         }
+ 
+-        Drive(BASE_SPEED, (int16_t)Track_Control());
+-
+-        /* ================= 以下全部关掉，现在只测循迹 =================
+-           圆环、到洞口、丢线停车 —— 这些都要等线走顺了再开。
+-           要把它们打开，把下面的 #if 0 改成 #if 1 即可，代码一行没删。 */
+-#if 0
+-        /* 第一步：发车时探头正压在起跑线上，那是个横线，会被当成"分叉"。
+-           所以先等脚下这个分叉过去（Track_IsFork() 变 0），
+-           之后看到的分叉才是真的分叉。全程看传感器，不看时间。 */
+-        if (Track_IsFork() == 0U) {
+-            s_fork_cleared = 1U;
+-        }
+-        if ((s_fork_cleared != 0U) && (Track_ForkSeen() != 0U)) {
+-            Enter(AUTO_LOOP);       /* 分叉 = 圆环入口 */
+-            break;
+-        }
++            /* 全白很久 = 线真的断了，直着穿过去；
++        只丢了几帧（<50ms）还是让 Track_Control 按上次方向修一下 */
++            if (Track_LostSeen() != 0U) {
++                Drive(BASE_SPEED, 0);
++            } else {
++                Drive(BASE_SPEED, (int16_t)Track_Control());
++            }
+ 
+-        /* 丢线：不要立刻停车。
+-           Track_Control() 在脱线时会保持上次的方向、还放大 1.5 倍，
+-           车会自己把线找回来。 */
+-        if (Track_IsLost() != 0U) {
+-            if (s_lost_ms == 0U) {
+-                s_lost_ms = HAL_GetTick();          /* 刚开始丢，记时刻 */
+-            } else if ((HAL_GetTick() - s_lost_ms) > LOST_MS) {
+-                Chassis_EStop();
+-                Vision_ResetLight();
+-                Enter(AUTO_WAIT_GREEN);
++
++        /* ---------- 圆环入口 ----------
++           中间那一路 + 某一侧最外同时压线，而它们中间隔的那一路是白的，
++           这就是圆环张开的口子。五路全压（选路口、三条合并点）时中间是黑的，
++           永远进不了这个条件 —— 所以这里不用再记"现在走到哪一段"。
++
++           s_ring_lock：刚出环那一刻特征还没消失，先锁住不判，
++           等特征消失（Track_RingSeen 变 0）才解锁，避免一出去又被拉回来。 */
++        if (s_ring_lock == 0U) {
++            int8_t rd = Track_RingDir();
++
++            if (rd != 0) {
++                s_ring_dir = rd;            /* +1 环在 s1 那侧 / -1 在 s5 那侧 */
++                Enter(AUTO_LOOP);
++                s_loop_ph  = 1U;            /* ① 先往环内拐 */
++                break;
+             }
+-        } else {
+-            s_lost_ms = 0U;                          /* 找回来了 */
++        } else if (Track_RingSeen() == 0U) {
++            s_ring_lock = 0U;               /* 特征过去了，解锁 */
++        }
++            /* ---------- 终点：圆环之后，再遇到五路全压就停车 ----------
++   整条赛道上五路全压出现好几次（起跑线、选路口、合并点），
++   所以必须用 s_goal_ok 拦住 —— 只有出环之后遇到的才算终点。
++   终点线后面马上会误报五路全压，但那时候车已经停住了，无所谓。 */
++            if (s_goal_ok != 0U) {
++                if ((g_tr.s1 != 0U) && (g_tr.s2 != 0U) && (g_tr.s3 != 0U) &&
++                    (g_tr.s4 != 0U) && (g_tr.s5 != 0U)) {
++                    if (s_all_cnt < 255U) { s_all_cnt++; }
++                    } else {
++                        s_all_cnt = 0U;
++                    }
++
++                /* 连续 5 帧全压才算，防走线时抖一下 */
++                if (s_all_cnt >= 5U) {
++                    s_all_cnt = 0U;
++                    Chassis_EStop();
++                    Enter(AUTO_STOP);
++                    break;
++                }
++            }
++
++
++        /* ---------- 隧道口：看到红绿灯就停车等绿灯 ----------
++           线是从起点一直连到终点的，隧道里也有线，洞口没有任何"线断开"的特征，
++           所以这里不做距离、不做时间 —— 眼睛看到灯 = 到洞口。 */
++        if (Vision_LightSeen() != 0U) {
++            Chassis_EStop();
++            Vision_ResetLight();                /* 灯序从现在重新计时 */
++            Enter(AUTO_WAIT_GREEN);
+         }
+-#endif
+-        /* ================= 关掉的部分结束 ================= */
+         break;
+ 
+     /* ---------- 直角 ①：先往前送。两步 —— 等全白，再送一段 ---------- */
+@@ -250,17 +317,30 @@ void Auto_Task(void)
+         }
+         break;
+ 
+-    /* ---------- 直角 ②：原地转，直到中间三路看到线 ---------- */
++    /* ---------- 旋转找线：转到中间三路压到线为止（选路 / 直角共用） ---------- */
+     case AUTO_CORNER_TURN:
+         Chassis_Spin(s_spin_dir);
+ 
+-        /* 只有这一个退出条件：中间三路（s2/s3/s4）任意一路压到线。
+-           没有任何度数、没有任何时间上限 —— 弯是几度就转到几度。
+-           要求连续 3 帧，防止转的过程中扫过旧线边缘、抖一下就误停。 */
+-        if ((g_tr.s2 != 0U) || (g_tr.s3 != 0U) || (g_tr.s4 != 0U)) {
+-            if (s_mid_cnt < 255U) { s_mid_cnt++; }
+-        } else {
+-            s_mid_cnt = 0U;
++        /* 唯一的退出条件：中间三路（s2/s3/s4）任意一路压到线。
++           没有固定度数、没有时间上限 —— 弯是几度就转到几度。
++           要求连续 3 帧，防止转的过程中扫过线的边缘、抖一下就误停。
++
++           选路是压着横线进来的，这时候中间三路本来就有黑，
++           不先转出去就会"一进来就找到线"。所以先等中间三路全灭
++           （= 已经转离原来那条横线），之后再压到线才是分支的线。
++           直角进来时中间本来就是全白，第一帧就放行，行为不变。 */
++        {
++            uint8_t mid = ((g_tr.s2 != 0U) || (g_tr.s3 != 0U) || (g_tr.s4 != 0U)) ? 1U : 0U;
++
++            if (mid == 0U) {
++                s_turn_clear = 1U;          /* 已经转离旧线 */
++            }
++
++            if ((s_turn_clear != 0U) && (mid != 0U)) {
++                if (s_mid_cnt < 255U) { s_mid_cnt++; }
++            } else {
++                s_mid_cnt = 0U;
++            }
+         }
+ 
+         if (s_mid_cnt >= 3U) {
+@@ -270,53 +350,72 @@ void Auto_Task(void)
+         break;
+ 
+     /* ============================================================
+-       圆环 → 到洞口 → 等绿灯 → 二段循迹  全部关掉
+-       现在线都还走不好，这些先不跑。
+-       要恢复：把下面的 #if 0 改成 #if 1，代码一行没删。
++       圆环：一个状态，用 s_loop_ph 分三步
++         ① 往里拐 —— 往环那一侧打方向，把车头顶进环道
++         ② 绕环   —— 跟环道上的线走
++         ③ 往外切 —— 反方向打，从环里切回主道
++       进和出用的是同一个特征（中间 + 最外，中间空），区别只在打的方向相反。
+        ============================================================ */
+-#if 0
+-    /* ---------- 2. 圆环：一个进分叉，一个出分叉 ---------- */
+     case AUTO_LOOP:
+-        Drive(LOOP_SPEED, (int16_t)Track_Control());
++        /* ---------- ① 往里拐 ---------- */
++        if (s_loop_ph == 1U) {
++            /* 往环张开的那一侧打：s_ring_dir=+1 就往 s1 那侧，
++               turn 为正 = 车头往右摆，正好是这个方向 */
++            Drive(BASE_SPEED, (int16_t)(RING_TURN * s_ring_dir));
++
++            /* 两边最外都灭了、脚下还压着线 = 已经拐进环道，线回到中间来了 */
++            if ((g_tr.s1 == 0U) && (g_tr.s5 == 0U) && (Track_IsOnLine() != 0U)) {
++                if (s_mid_cnt < 255U) { s_mid_cnt++; }
++            } else {
++                s_mid_cnt = 0U;
++            }
+ 
+-        /* 第一步：先把"进圈那个分叉"走完。
+-           刚进圈时车还压在入口分叉上，得等它过去，
+-           否则第一个看到的分叉就是入口自己，一进圈就退出来了。 */
+-        if (Track_IsFork() == 0U) {
+-            s_fork_cleared = 1U;
+-        }
+-        if (s_fork_cleared == 0U) {
+-            break;              /* 还在入口分叉上 */
++            if (s_mid_cnt >= 3U) {
++                s_mid_cnt = 0U;
++                s_loop_ph = 2U;          /* 进去了，开始绕 */
++            }
++            break;
+         }
+ 
+-        /* 第二步：入口已经过去，再遇到确认的分叉就是出口 */
+-        if (Track_ForkSeen() != 0U) {
+-            Enter(AUTO_TO_TUNNEL);
+-        }
+-        break;
++        /* ---------- ② 绕环：纯循迹 ---------- */
++        if (s_loop_ph == 2U) {
++            Drive(LOOP_SPEED, (int16_t)Track_Control());
+ 
+-    /* ---------- 5. 循迹到隧道口 ---------- */
+-    case AUTO_TO_TUNNEL:
+-        Drive(BASE_SPEED, (int16_t)Track_Control());
++            /* 又看到那个张开的特征 = 绕了一圈回到出口 */
++            {
++                int8_t rd = Track_RingDir();
+ 
+-        /* 线是从起点一直连到终点的，洞口没有任何"线断开"的特征，
+-           所以不判丢线、也不算距离 —— 等眼睛看到红绿灯就停车。
+-           红绿灯就挂在洞口，看到它 = 到洞口。 */
+-        if (Vision_LightSeen() != 0U) {
+-            Chassis_EStop();
+-            Vision_ResetLight();             /* 灯序从现在重新计时 */
+-            Enter(AUTO_WAIT_GREEN);
++                if (rd != 0) {
++                    s_ring_dir = rd;     /* 出口在哪边就以哪边为准 */
++                    s_loop_ph  = 3U;
++                    s_mid_cnt  = 0U;
++                }
++            }
+             break;
+         }
+ 
+-        /* 兜底：视觉一直没报，别真的跑到 60 秒 */
+-        if (Elapsed() > TO_TUNNEL_MAX_MS) {
+-            Chassis_EStop();
+-            Vision_ResetLight();
+-            Enter(AUTO_WAIT_GREEN);
++        /* ---------- ③ 往外切 ---------- */
++        Drive(BASE_SPEED, (int16_t)(-RING_TURN * s_ring_dir));
++
++        if ((g_tr.s1 == 0U) && (g_tr.s5 == 0U) && (Track_IsOnLine() != 0U)) {
++            if (s_mid_cnt < 255U) { s_mid_cnt++; }
++        } else {
++            s_mid_cnt = 0U;
++        }
++
++        if (s_mid_cnt >= 3U) {
++            s_mid_cnt   = 0U;
++            s_loop_ph   = 0U;
++            s_ring_lock = 1U;  /* 特征还没散，先锁住，等它消失再判下一次 */
++            s_goal_ok   = 1U;             /* 环走完了，后面再遇到五路全压就是终点 */
++            Enter(AUTO_TRACE1);
+         }
+         break;
+ 
++    /* ============================================================
++       等绿灯 → 二段循迹
++       ============================================================ */
++
+     /* ---------- 6. 等绿灯（红灯期间绝对不能动） ---------- */
+     case AUTO_WAIT_GREEN:
+         Chassis_EStop();
+@@ -349,7 +448,7 @@ void Auto_Task(void)
+             Enter(AUTO_STOP);
+         }
+         break;
+-#endif
++
+     /* ==================== 关掉的部分结束 ==================== */
+ 
+     /* ---------- 9. 结束 ---------- */
+diff --git a/Vehicle_Firmware/Core/Src/track.c b/Vehicle_Firmware/Core/Src/track.c
+index 15ec9ec..c78fcf5 100644
+--- a/Vehicle_Firmware/Core/Src/track.c
++++ b/Vehicle_Firmware/Core/Src/track.c
+@@ -19,20 +19,30 @@ volatile uint8_t g_tr_lost  = 0U;
+ /* 上一次的误差，给 D 项用 */
+ static float s_last_error = 0.0f;
+ 
++/* 上一次真正算出来的转向量（千分数）。
++   全白的时候用它原样输出，让车顺着刚才的修正方向滑过去，
++   而不是像以前那样一丢线就打死方向。 */
++static int16_t s_last_turn = 0;
++
+ /* 连续帧计数：Track_Read 每调一次推进一帧（状态机里是 10ms 一次）
+-   分叉 3 帧、看到线 5 帧、丢线 5 帧，才算数 */
++   看到线 5 帧、丢线 5 帧，才算数 */
+ static uint8_t s_on_cnt   = 0U;
+-static uint8_t s_fork_cnt = 0U;
+ static uint8_t s_lost_cnt = 0U;
+ static uint8_t s_side_cnt = 0U;   /* 直角：连续压线的帧数 */
+ static uint8_t s_side_dir = 0U;   /* 结论方向：1 左侧 / 2 右侧（多数表决出来的） */
+ static uint8_t s_left_n   = 0U;   /* 这段连续帧里，左侧报了几次 */
+ static uint8_t s_right_n  = 0U;   /* 这段连续帧里，右侧报了几次 */
+ static uint8_t s_on_ok    = 0U;
+-static uint8_t s_fork_ok  = 0U;
+ static uint8_t s_lost_ok  = 0U;
+ static uint8_t s_side_ok  = 0U;
+ 
++/* 圆环入口：连续帧计数 + 多数表决出来的方向（同直角那套思路，抗抖动） */
++static uint8_t s_ring_cnt = 0U;
++static uint8_t s_ring_dir = 0U;   /* 1 左侧 / 2 右侧 */
++static uint8_t s_ring_l_n = 0U;
++static uint8_t s_ring_r_n = 0U;
++static uint8_t s_ring_ok  = 0U;
++
+ static uint8_t Track_CountBlack(void);
+ 
+ void Track_Init(void)
+@@ -47,12 +57,11 @@ void Track_Init(void)
+     g_tr_turn    = 0;
+     g_tr_lost    = 0U;
+     s_last_error = 0.0f;
++    s_last_turn  = 0;
+ 
+     s_on_cnt   = 0U;
+-    s_fork_cnt = 0U;
+     s_lost_cnt = 0U;
+     s_on_ok    = 0U;
+-    s_fork_ok  = 0U;
+     s_lost_ok  = 0U;
+ 
+     s_side_cnt = 0U;
+@@ -60,29 +69,30 @@ void Track_Init(void)
+     s_side_ok  = 0U;
+     s_left_n   = 0U;
+     s_right_n  = 0U;
++
++    s_ring_cnt = 0U;
++    s_ring_dir = 0U;
++    s_ring_l_n = 0U;
++    s_ring_r_n = 0U;
++    s_ring_ok  = 0U;
+ }
+ 
+ void Track_Read(void)
+ {
+-    /* 一行一个探头，引脚直接写在旁边，不用去查数组。
+-       括号里是判断："读到的电平是不是黑的电平"，
+-       比较结果是 1（是）或 0（不是），直接存进结构体。 */
+     g_tr.s1 = (uint8_t)(HAL_GPIO_ReadPin(GPIOC, GPIO_PIN_8)  == TR_BLACK_LEVEL);
+     g_tr.s2 = (uint8_t)(HAL_GPIO_ReadPin(GPIOB, GPIO_PIN_15) == TR_BLACK_LEVEL);
+     g_tr.s3 = (uint8_t)(HAL_GPIO_ReadPin(GPIOB, GPIO_PIN_14) == TR_BLACK_LEVEL);
+     g_tr.s4 = (uint8_t)(HAL_GPIO_ReadPin(GPIOB, GPIO_PIN_13) == TR_BLACK_LEVEL);
+     g_tr.s5 = (uint8_t)(HAL_GPIO_ReadPin(GPIOB, GPIO_PIN_12) == TR_BLACK_LEVEL);
+ 
+-    /* 顺手把"连续几帧"算掉，状态机直接用结论，不用自己数 */
++    //顺手把"连续几帧"算掉，状态机直接用结论，不用自己数
+     {
+         uint8_t n = Track_CountBlack();
+ 
+         if (n > 0U)  { if (s_on_cnt   < 255U) { s_on_cnt++;   } } else { s_on_cnt   = 0U; }
+-        if (n >= 4U) { if (s_fork_cnt < 255U) { s_fork_cnt++; } } else { s_fork_cnt = 0U; }
+         if (n == 0U) { if (s_lost_cnt < 255U) { s_lost_cnt++; } } else { s_lost_cnt = 0U; }
+ 
+         s_on_ok   = (s_on_cnt   >= 5U) ? 1U : 0U;
+-        s_fork_ok = (s_fork_cnt >= 3U) ? 1U : 0U;
+         s_lost_ok = (s_lost_cnt >= 5U) ? 1U : 0U;
+ 
+         /* 直角：从最左(或最右)往中间数，连续压到 2 路或 3 路黑线。
+@@ -138,6 +148,40 @@ void Track_Read(void)
+ 
+             s_side_ok = (s_side_cnt >= TR_SIDE_FRAMES) ? 1U : 0U;
+         }
++
++        /* 圆环入口：中间(s3) + 某一侧的最外，中间隔的那一路必须是白的。
++           "两边黑、中间空" 就是圆环张开的口子；五路全压时中间是黑的，
++           所以选路口和三条合并点永远不会走到这里。
++
++           ★ 左右最外不能同时亮。三条路合并那种对称图形会把
++             s1 和 s5 一起点亮（中间亮不亮都可能），那时候左右两边
++             都在报，但它不是圆环 —— 只要 s1、s5 同时压线就一律作废。 */
++        {
++            uint8_t outer_both = ((g_tr.s1 != 0U) && (g_tr.s5 != 0U)) ? 1U : 0U;
++            uint8_t l = ((g_tr.s3 != 0U) && (g_tr.s1 != 0U) && (g_tr.s2 == 0U)) ? 1U : 0U;
++            uint8_t r = ((g_tr.s3 != 0U) && (g_tr.s5 != 0U) && (g_tr.s4 == 0U)) ? 1U : 0U;
++
++            if ((outer_both != 0U) || ((l != 0U) && (r != 0U))) {
++                /* 左右最外同时压线 = 合并点那种对称图形，不是圆环 */
++                s_ring_cnt = 0U;
++                s_ring_l_n = 0U;
++                s_ring_r_n = 0U;
++            } else if ((l != 0U) || (r != 0U)) {
++                if (s_ring_cnt < 255U) { s_ring_cnt++; }
++
++                if (l != 0U) { if (s_ring_l_n < 255U) { s_ring_l_n++; } }
++                else         { if (s_ring_r_n < 255U) { s_ring_r_n++; } }
++
++                if (s_ring_l_n > s_ring_r_n)      { s_ring_dir = 1U; }
++                else if (s_ring_r_n > s_ring_l_n) { s_ring_dir = 2U; }
++            } else {
++                s_ring_cnt = 0U;
++                s_ring_l_n = 0U;
++                s_ring_r_n = 0U;
++            }
++
++            s_ring_ok = (s_ring_cnt >= TR_RING_FRAMES) ? 1U : 0U;
++        }
+     }
+ }
+ 
+@@ -188,10 +232,14 @@ int16_t Track_Control(void)
+ 
+     if (g_tr_lost != 0U)
+     {
+-        /* 脱线：方向沿用最后的误差，量直接给满舵。
+-           原来放大 1.5 倍不够 —— 急弯冲出去时最后的 error 可能只有 ±0.5，
+-           ×1.5 才 0.5 舵，拐不回来，一路直冲到超时停车。 */
+-        turn = (g_tr_error >= 0.0f) ? 1.0f : -1.0f;
++        /* 全白：保持上一次的转向量，不放大也不清零。
++           以前这里给满舵（±1.0），问题是 g_tr_lost 在"第一帧没线"
++           就置位了，而状态机要连续 5 帧才判成"真的断线" ——
++           等于每次丢线的前 40ms 车都在打死方向，全白反而歪得更厉害。
++           也不清零：清零是"直着走"，会把刚才正在做的修正趋势丢掉，
++           急弯冲出去以后就再也拐不回来了。
++           保持原值 = 车顺着刚才那个方向平滑滑过去。 */
++        turn = (float)s_last_turn / (float)TR_TURN_MAX;
+     }
+     else
+     {
+@@ -209,6 +257,7 @@ int16_t Track_Control(void)
+     }
+ 
+     g_tr_turn = (int16_t)(turn * (float)TR_TURN_MAX);
++    s_last_turn = g_tr_turn;      /* 记住这一帧的方向，下一帧全白时原样用 */
+     return g_tr_turn;
+ }
+ 
+@@ -265,16 +314,25 @@ int8_t Track_SideDir(void)
+     return (s_side_dir == 1U) ? (+1) : (-1);
+ }
+ 
+-/* 连续 5 帧看到线 */
+-uint8_t Track_OnLineSeen(void)
++/* 圆环入口：中间 + 最外同时压线、中间隔的那路是白的，连续 5 帧 */
++uint8_t Track_RingSeen(void)
+ {
+-    return s_on_ok;
++    return s_ring_ok;
++}
++
++/* 环比在哪边：+1 = s1 那侧（车体右侧）/ -1 = s5 那侧（车体左侧）/ 0 未定 */
++int8_t Track_RingDir(void)
++{
++    if (s_ring_ok == 0U) {
++        return 0;
++    }
++    return (s_ring_dir == 1U) ? (+1) : (-1);
+ }
+ 
+-/* 连续 3 帧四路以上压线 */
+-uint8_t Track_ForkSeen(void)
++/* 连续 5 帧看到线 */
++uint8_t Track_OnLineSeen(void)
+ {
+-    return s_fork_ok;
++    return s_on_ok;
+ }
+ 
+ /* 连续 5 帧全白 */

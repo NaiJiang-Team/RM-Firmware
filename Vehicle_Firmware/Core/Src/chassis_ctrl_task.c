@@ -12,7 +12,7 @@
 #include "rc_rx.h"
 #include "chassis_mecanum.h"
 #include "auto_state.h"
-
+#include "vision_rx.h"
 
 
 
@@ -120,12 +120,10 @@ void StartChassisCtrlTask(void *argument) {
     const uint32_t pwm_counts = 3600U; //pwm一次计数
 
     for (;;) {
+        Vision_Poll();
         while (osMessageQueueGet(RC_Queue, &frame, NULL, 0U) == osOK) {
             last_frame_ms = HAL_GetTick();
             /* ↓↓↓ 新增：判断有没有按 L ↓↓↓ */
-            /* 用 pressed（边沿）而不是 keys（电平），否则按住不放每秒切 5 次。
-               按一下 L：进自动，同时开始 60 秒计时；
-               再按一下 L：立刻停车，回手动。 */
             if ((frame.pressed & RC_KEY_DOWN) != 0U) {
                 s_auto_mode = (s_auto_mode != 0U) ? 0U : 1U;
                 if (s_auto_mode != 0U) {
@@ -134,18 +132,13 @@ void StartChassisCtrlTask(void *argument) {
                     Auto_Abort();      /* 内部会 Chassis_EStop() */
                 }
             }
-            /* ↑↑↑ 新增结束 ↑↑↑ */
+
         }
-        /* ↓↓↓ 新增：掉线兜底，紧跟在上面这个 } 后面 ↓↓↓
-          自动阶段遥控器 2 秒没消息 → 强制停车。
-          为什么是 2 秒不是 600ms：LoRa 偶尔丢一两帧，600ms 就停会让车一顿一顿。
-          为什么必须停：掉线后 pressed 恒为 0，你按不动切模式的键了。 */
         if ((s_auto_mode != 0U) &&
             ((HAL_GetTick() - last_frame_ms) > 2000U)) {
             s_auto_mode = 0U;
             Auto_Abort();
         }
-        /* ↑↑↑ 新增结束 ↑↑↑ */
         int16_t forward = 0;
         int16_t right = 0;
         uint16_t turn_keys = 0U;

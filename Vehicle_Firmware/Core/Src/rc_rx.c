@@ -8,7 +8,7 @@
 
 #include <string.h>
 #include "rc_rx.h"
-
+#include "vision_rx.h"
 /* ==================== 内部变量（外面看不见） ==================== */
 //ststic只有在这里用
 static UART_HandleTypeDef *s_uart;          /* 从哪个串口收 */
@@ -271,7 +271,7 @@ void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart)
 {
  if ((s_uart != NULL) && (huart->Instance == s_uart->Instance)) {
   RC_PushByte(s_rx_byte);
-  HAL_UART_Receive_IT(s_uart, &s_rx_byte, 1U);   /* 接着收下一个 */
+  HAL_UART_Receive_IT(s_uart, &s_rx_byte, 1U);
  }
 }
 
@@ -281,5 +281,8 @@ void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart)
  if ((s_uart != NULL) && (huart->Instance == s_uart->Instance)) {
   __HAL_UART_CLEAR_OREFLAG(huart);
   HAL_UART_Receive_IT(s_uart, &s_rx_byte, 1U);
+ } else if (huart->Instance == UART4) {         //视觉到来
+  __HAL_UART_CLEAR_OREFLAG(huart);            /* 不清溢出标志，之后就永远收不到了 */
+  HAL_UART_Receive_IT(&huart4, &v_rx_byte, 1U);   /* 这里不要 PushByte：出错时没有有效字节 */
  }
 }

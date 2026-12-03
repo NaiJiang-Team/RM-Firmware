@@ -40,8 +40,8 @@ add_executable(${CMAKE_PROJECT_NAME}
         Core/Inc/chassis_ctrl.h
         Core/Inc/auto_state.h
         Core/Src/auto_state.c
-        Core/Inc/vision_simulation.h
-        Core/Src/vision_simulation.c
+        Core/Inc/vision_rx.h
+        Core/Src/vision_rx.c
 )
 
 # Add STM32CubeMX generated sources
