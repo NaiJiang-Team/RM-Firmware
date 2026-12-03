@@ -26,6 +26,7 @@
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
 #include "rc_rx.h"
+#include "bus_servo.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -97,9 +98,11 @@ int main(void)
   MX_TIM4_Init();
   MX_TIM8_Init();
   MX_UART4_Init();
+  MX_USART2_UART_Init();
   /* USER CODE BEGIN 2 */
   RC_Init(&huart3);
-
+  HAL_HalfDuplex_EnableTransmitter(&huart2);
+  BS_Init(&huart2);
   /* USER CODE END 2 */
 
   /* Init scheduler */

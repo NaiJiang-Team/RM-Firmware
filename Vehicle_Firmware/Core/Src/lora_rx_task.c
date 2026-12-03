@@ -7,6 +7,7 @@
 #include "rc_rx.h"
 
 extern osMessageQueueId_t RC_Queue;
+extern osMessageQueueId_t Arm_RC_QueueHandle;
 
 void StartLoRaRxParseTask(void *argument)
 {
@@ -19,6 +20,7 @@ void StartLoRaRxParseTask(void *argument)
         while (RC_Poll(&f) != 0U)
         {
             osMessageQueuePut(RC_Queue, &f, 0U, 0U);
+            osMessageQueuePut(Arm_RC_QueueHandle, &f, 0U, 0U);
         }
         osDelay(2);
     }

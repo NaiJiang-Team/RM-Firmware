@@ -70,6 +70,11 @@ const osThreadAttr_t ArmServoCtrl_attributes = {
   .stack_size = 192 * 4,
   .priority = (osPriority_t) osPriorityLow3,
 };
+/* Definitions for Arm_RC_Queue */
+osMessageQueueId_t Arm_RC_QueueHandle;
+const osMessageQueueAttr_t Arm_RC_Queue_attributes = {
+  .name = "Arm_RC_Queue"
+};
 
 /* Private function prototypes -----------------------------------------------*/
 /* USER CODE BEGIN FunctionPrototypes */
@@ -102,6 +107,10 @@ void MX_FREERTOS_Init(void) {
   /* USER CODE BEGIN RTOS_TIMERS */
   /* start timers, add new ones, ... */
   /* USER CODE END RTOS_TIMERS */
+
+  /* Create the queue(s) */
+  /* creation of Arm_RC_Queue */
+  Arm_RC_QueueHandle = osMessageQueueNew (4, sizeof(RC_Frame_t), &Arm_RC_Queue_attributes);
 
   /* USER CODE BEGIN RTOS_QUEUES */
   /* add queues, ... */
