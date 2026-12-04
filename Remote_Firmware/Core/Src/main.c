@@ -110,11 +110,11 @@ int main(void)
   /* USER CODE BEGIN WHILE */
   while (1)
   {
-    uint32_t now = HAL_GetTick();
-    if (now - last_time >= SEND_TIME_GAP && huart1.gState == HAL_UART_STATE_READY) {
+    if (HAL_GetTick()-last_time >=SEND_TIME_GAP) {
+      last_time = HAL_GetTick();//间隔时间够久了才发下一次信息，不用delay避免阻塞
 
       for (int a=0; a<ADC_CHANNEL; a++) {
-        avg[a]=0.0f;                      //遍历4各通道，HEKLLO现在是凌晨2点哈哈哈哈哈哈
+        avg[a]=0.0f;
       }
 
       for (int i=0; i<AVE_NUM; i++) {
@@ -125,44 +125,33 @@ int main(void)
 
       for (int a=0; a<ADC_CHANNEL; a++) {
         avg[a]/=AVE_NUM;
-        yaogan[a]=0.7f*avg[a]+0.3f*yaogan[a];
+        yaogan[a]=0.3f*avg[a]+0.7f*yaogan[a];
       }
 
       int i=0;
-      if (HAL_GPIO_ReadPin(GPIOA, GPIO_PIN_7)==GPIO_PIN_RESET)
-        send[i++] = 'A';
-      if (HAL_GPIO_ReadPin(GPIOB, GPIO_PIN_0)==GPIO_PIN_RESET)
-        send[i++] = 'D';
-      if (HAL_GPIO_ReadPin(GPIOA, GPIO_PIN_3)==GPIO_PIN_RESET)
-        send[i++] = 'S';
-      if (HAL_GPIO_ReadPin(GPIOB, GPIO_PIN_1)==GPIO_PIN_RESET)
-        send[i++] = 'W';
-      if (HAL_GPIO_ReadPin(GPIOB, GPIO_PIN_9)==GPIO_PIN_RESET)
-        send[i++] = 'u';
-      if (HAL_GPIO_ReadPin(GPIOC, GPIO_PIN_15)==GPIO_PIN_RESET)
-        send[i++] = 'd';
-      if (HAL_GPIO_ReadPin(GPIOC, GPIO_PIN_13)==GPIO_PIN_RESET)
-        send[i++] = 'l';
-      if (HAL_GPIO_ReadPin(GPIOC, GPIO_PIN_14)==GPIO_PIN_RESET)
-        send[i++] = 'r';
-      if (HAL_GPIO_ReadPin(GPIOB, GPIO_PIN_8)==GPIO_PIN_RESET)
-        send[i++] = 'R';
-      if (HAL_GPIO_ReadPin(GPIOB, GPIO_PIN_10)==GPIO_PIN_RESET)
-        send[i++] = 'L';
+      if (HAL_GPIO_ReadPin(GPIOB, GPIO_PIN_0)==GPIO_PIN_RESET)send[i++] = 'A';
+      if (HAL_GPIO_ReadPin(GPIOA, GPIO_PIN_7)==GPIO_PIN_RESET)send[i++] = 'D';
+      if (HAL_GPIO_ReadPin(GPIOA, GPIO_PIN_6)==GPIO_PIN_RESET)send[i++] = 'S';
+      if (HAL_GPIO_ReadPin(GPIOB, GPIO_PIN_10)==GPIO_PIN_RESET)send[i++] = 'W';
+      if (HAL_GPIO_ReadPin(GPIOA, GPIO_PIN_15)==GPIO_PIN_RESET)send[i++] = 'u';
+      if (HAL_GPIO_ReadPin(GPIOC, GPIO_PIN_13)==GPIO_PIN_RESET)send[i++] = 'd';
+      if (HAL_GPIO_ReadPin(GPIOB, GPIO_PIN_8)==GPIO_PIN_RESET)send[i++] = 'l';
+      if (HAL_GPIO_ReadPin(GPIOB, GPIO_PIN_9)==GPIO_PIN_RESET)send[i++] = 'r';
+      if (HAL_GPIO_ReadPin(GPIOA, GPIO_PIN_11)==GPIO_PIN_RESET)send[i++] = 'R';
+      if (HAL_GPIO_ReadPin(GPIOB, GPIO_PIN_12)==GPIO_PIN_RESET)send[i++] = 'L';
+      if (HAL_GPIO_ReadPin(GPIOA, GPIO_PIN_12)==GPIO_PIN_RESET)send[i++] = '1';
+      if (HAL_GPIO_ReadPin(GPIOC, GPIO_PIN_14)==GPIO_PIN_RESET)send[i++] = '2';
+      if (HAL_GPIO_ReadPin(GPIOB, GPIO_PIN_13)==GPIO_PIN_RESET)send[i++] = '3';
+      if (HAL_GPIO_ReadPin(GPIOA, GPIO_PIN_3)==GPIO_PIN_RESET)send[i++] = '4';
+      if (HAL_GPIO_ReadPin(GPIOA, GPIO_PIN_0)==GPIO_PIN_RESET)send[i++] = '5';
 
-      size_t remaining = sizeof send - (size_t)i;
-      int length = snprintf(send + i, remaining, ",%u,%u,%u,%u\n",
-                            (unsigned int)yaogan[0], (unsigned int)yaogan[1],
-                            (unsigned int)yaogan[2], (unsigned int)yaogan[3]);
-      if (length > 0 && (size_t)length < remaining) {
-        HAL_StatusTypeDef status = HAL_UART_Transmit_DMA(&huart1, (uint8_t *)send,
-                                                        (uint16_t)(i + length));
-        if (status == HAL_BUSY) {
-          continue;
-        }
+      for (int a=0;a<ADC_CHANNEL;a++) {
+        sprintf(&send[i],",%u",(unsigned int)yaogan[a]);
+        i=strlen(send);
       }
-      /* Pace successful sends and back off after any non-busy error. */
-      last_time = HAL_GetTick();
+      sprintf(&send[i],"\n");
+
+      HAL_UART_Transmit_DMA(&huart1, (uint8_t *)send, strlen(send));
     }
     /* USER CODE END WHILE */
 
