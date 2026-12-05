@@ -48,6 +48,11 @@ static uint16_t rc_key_bit(char c)
   case 'r': return RC_KEY_RIGHT;
   case 'R': return RC_KEY_R;
   case 'L': return RC_KEY_L;
+  case '1': return RC_KEY_1;
+  case '2': return RC_KEY_2;
+  case '3': return RC_KEY_3;
+  case '4': return RC_KEY_4;
+  case '5': return RC_KEY_5;
   default:  return 0U;
  }
 }
@@ -122,9 +127,9 @@ static uint8_t rc_parse(const char *s, RC_Frame_t *out)
   p++;
  }
  if (*p != ',') {
-  return 0U;                      /* 连逗号都没有，不是有效帧 */
+  return 0U;
  }
- p++;                                /* 跳过这个逗号 */
+ p++;
 
  /* 第 2 步：四个数字，中间用逗号隔开 */
  for (i = 0U; i < 4U; i++) {
@@ -139,7 +144,7 @@ static uint8_t rc_parse(const char *s, RC_Frame_t *out)
   }
  }
  if (*p != '\0') {
-  return 0U;                      /* 数字后面还有别的东西 */
+  return 0U;
  }
 
  /* 第 3 步：填结构体 */
@@ -286,3 +291,12 @@ void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart)
   HAL_UART_Receive_IT(&huart4, &v_rx_byte, 1U);   /* 这里不要 PushByte：出错时没有有效字节 */
  }
 }
+
+
+
+
+
+
+
+
+//硬件陈耀文删掉了我的20天前的注释“HELLO，现在是凌晨俩点”我懒得找原位置了

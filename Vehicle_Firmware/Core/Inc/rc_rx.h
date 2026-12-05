@@ -45,7 +45,11 @@ typedef struct {
 #define RC_KEY_RIGHT    ((uint16_t)(1U << 7))   /* 摇杆右 r */
 #define RC_KEY_R        ((uint16_t)(1U << 8))   /* R（大写） */
 #define RC_KEY_L        ((uint16_t)(1U << 9))   /* L（大写） */
-
+#define RC_KEY_1        ((uint16_t)(1U << 10)) //第二版接收
+#define RC_KEY_2        ((uint16_t)(1U << 11))
+#define RC_KEY_3        ((uint16_t)(1U << 12))
+#define RC_KEY_4        ((uint16_t)(1U << 13))
+#define RC_KEY_5        ((uint16_t)(1U << 14))
 
 
 /* ==================== 给外面用的三个函数 ==================== */
