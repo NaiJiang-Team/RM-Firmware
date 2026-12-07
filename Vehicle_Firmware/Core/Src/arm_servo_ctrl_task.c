@@ -7,7 +7,7 @@
 #include"bus_servo.h"
 
 extern osMessageQueueId_t Arm_RC_QueueHandle;
-/*持续控制舵机函数，step>0增大 <0减小，每30ms小幅移动实现持续控制*/
+/*持续控制舵机函数，step>0增大 <0减小，每100ms小幅移动实现持续控制*/
 static void Servo_Step(uint8_t id,uint16_t *pwm,uint8_t *moving,
     int16_t step,uint16_t min_pwm,uint16_t max_pwm)
 {
@@ -36,17 +36,17 @@ void StartArmServoCtrlTask(void *argument)
     RC_Frame_t frame={0};
     uint32_t last_ms =0U;
 
-    uint16_t pwm1 =1500U,pwm2 =1500U,pwm3 =1500U,pwm4 =1500U;
+    uint16_t pwm1 =1500U,pwm2 =1500U,pwm3 =2500U,pwm4 =1950U;
     uint8_t mov1 = 0U,mov2 = 0U,mov3 = 0U,mov4 = 0U;
 
     osDelay(200U);
-    BS_Move(1U, pwm1, 1000U);
+    BS_Move(1U, pwm1, 500U);
     osDelay(1100U);
     BS_Move(2U, pwm2, 500U);
     osDelay(600U);
-    BS_Move(3U, pwm3, 500U);
+    BS_Move(3U, pwm3, 1000U);
     osDelay(600U);
-    BS_Move(4U, pwm4, 500U);
+    BS_Move(4U, pwm4, 1000U);
     osDelay(600U);
 
     for (;;) {
@@ -59,19 +59,19 @@ void StartArmServoCtrlTask(void *argument)
         int16_t step1 = 0,step2 = 0,step3 = 0,step4 = 0;
         if (online) {
 
-            step1 = frame.axis[2]/16;
+            step4 = -frame.axis[2]/16;
             step2 = frame.axis[3]/16;
 
-            if (frame.keys & RC_KEY_W) step3 = 50;
-            if (frame.keys & RC_KEY_S) step3 = -50;
+            if (frame.keys & RC_KEY_S) step3 = 50;
+            if (frame.keys & RC_KEY_W) step3 = -50;
 
-            if (frame.keys & RC_KEY_RIGHT) step4 = 50;
-            if (frame.keys & RC_KEY_LEFT) step4 = -50;
+            if (frame.keys & RC_KEY_RIGHT) step1 = 50;
+            if (frame.keys & RC_KEY_LEFT) step1 = -50;
         }
 
-        Servo_Step(1U,&pwm1,&mov1,step1,1000U,2000U);
+        Servo_Step(1U,&pwm1,&mov1,step1,1200U,2200U);
         Servo_Step(2U,&pwm2,&mov2,step2,1000U,2000U);
-        Servo_Step(3U,&pwm3,&mov3,step3,1000U,2000U);
+        Servo_Step(3U,&pwm3,&mov3,step3,1250U,2500U);
         Servo_Step(4U,&pwm4,&mov4,step4,1000U,2000U);
         osDelay(100);
         
