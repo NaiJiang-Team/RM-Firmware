@@ -54,11 +54,14 @@
 /* 圆环方向符号：只影响"往里拐/往外切"的正负，跟场地无关 */
 #define RING_DIR_SIGN        (+1)
 
-//进环时刻（从车起步算，按路线号）
-
-#define RING_T_MS_1          18280U   /* 1 号：待实测，临时同 2 号 */
-#define RING_T_MS_2          25280U   /* 2 号：实测值 */
-#define RING_T_MS_3          17280U   /* 3 号：待实测，临时同 2 号 */
+/* 第 2 个给定时间（从车起步算，按路线号）。
+   ★ 现在圆环不走了，这三个数的含义变了：
+     到点 → 解开"直角自转禁用"，同时开始允许判终点（五路全压停车）。
+     以前是"进环时刻"，现在当"解禁时刻"用，数值沿用你实测的那三个。
+     想提前/推后解禁，只改这三个数。 */
+#define RING_T_MS_1          18280U   /* 1 号：解禁时刻 */
+#define RING_T_MS_2          25280U   /* 2 号：解禁时刻（实测） */
+#define RING_T_MS_3          17280U   /* 3 号：解禁时刻 */
 
 /* 时间触发进环时用哪个方向：+1 = 往 s1 那侧（车体右），-1 = 往 s5 那侧。
    转反了就改这一个符号。 */
@@ -109,7 +112,7 @@ static uint8_t     s_no_spin   = 0U;      /* 1 = 已过本条路线的实测用�
 static int8_t      s_ring_dir  = 0;       /* 环在哪一侧：+1 / -1 */
 static uint8_t     s_loop_ph   = 0U;      /* 1 往里拐 / 2 绕环 / 3 往外切 */
 static uint16_t    s_loop_cnt  = 0U;      /* 在"往里拐"这一段打舵打了几帧 */
-static uint8_t     s_goal_ok   = 0U;      /* 已经出环，之后五路全压才是终点 */
+static uint8_t     s_goal_ok   = 0U;      /* 过了第 2 个给定时间，之后五路全压才是终点 */
 static uint8_t     s_goal_cnt  = 0U;      /* 终点五路全压连续帧数 */
 
 
@@ -139,7 +142,7 @@ static uint32_t Elapsed(void)
     return HAL_GetTick() - s_state_ms;
 }
 
-#define ROUTE_MANUAL   3U
+#define ROUTE_MANUAL   2U
 
 static uint8_t Route_Source(void)
 {
@@ -413,12 +416,25 @@ void Auto_Task(void)
                 }
             }
         }
+        /* ==================== ② 第 2 个给定时间到点：解开自转，不进圆环 ====================
+           两个时间各管一段：
+             第 1 个（JCT_T_MS_1/2/3）到点 → 禁止"探头触发的直角自转"，一直到下面的时刻；
+             第 2 个（RING_T_MS_1/2/3）到点 → 解开自转，同时开始允许判终点。
+           本来这段是"进环 → 绕环 → 出环后才解禁 + 才允许判终点"，
+           现在圆环那段整段注释掉，车顺着主线直接跑到终点。
+           ★ s_no_spin 在这里清 0，等于以前"出环"那一刻解禁的效果。 */
         if (s_goal_ok == 0U) {
             uint32_t t_ring = (Route_Fixed() == 1U) ? RING_T_MS_1
                             : (Route_Fixed() == 3U) ? RING_T_MS_3
                                                     : RING_T_MS_2;
 
             if ((HAL_GetTick() - s_run_ms) >= t_ring) {
+                s_no_spin  = 0U;    /* ★ 解禁：后面的直角可以正常原地自转 */
+                s_goal_cnt = 0U;    /* 从现在重新数，别把进环口那片黑算成终点 */
+                s_goal_ok  = 1U;    /* ★ 从这一刻起才允许判终点 */
+
+#if 0   /* ===== 圆环：先不走，整段暂时关掉 =====
+           到点不再往环那一侧打舵，也不进 AUTO_LOOP，继续循迹走主线。 */
                 int8_t side = Track_RingSide();
                 s_ring_dir  = (side != 0) ? (int8_t)(side * RING_DIR_SIGN) : RING_DIR_FIXED;
 
@@ -426,6 +442,7 @@ void Auto_Task(void)
                 s_loop_ph  = 1U;                     /* ★ 必须写在 Enter 后面 */
                 s_loop_cnt = 0U;
                 break;
+#endif
             }
         }
 
@@ -447,8 +464,19 @@ void Auto_Task(void)
             }
         }
 
-        /* 全白很久 = 线真的断了，直着穿过去；
-           只丢了几帧（<50ms）还是让 Track_Control 按上次方向修一下 */
+        /* ==================== ④ 丢线怎么走 ====================
+           ★ 一定要"连续多帧全白"才算脱线（Track_LostSeen：连续 5 帧 = 50ms）。
+             单帧全白不算 —— 车压过接缝、黑线有个砂眼、转弯时探头刚好跨过线头，
+             都会出现一两帧全白，按单帧处理会一路点刹车、把头摆正，反而更难跑。
+
+           全白了就直行（turn = 0），不按 Track_Control() 的上次舵量顺过去：
+             这条规则第 2 个时间前后都一样，只是解禁之后这段路没有环线领着走，
+             顺着上次舵量滑很容易顺着上一个大弯的角度冲出场。
+
+           ★ 这里只管"循迹状态下的脱线"，碰不到直角弯那一套：
+             直角是 Track_SideHit() 触发、立刻切进 AUTO_CORNER_ALIGN，
+             那个状态里的"等全白"用的是 Track_IsLost() 单帧判据 + 再送 35 帧，
+             跟这里完全两套，互不影响。 */
         if (Track_LostSeen() != 0U) {
             Drive(BASE_SPEED, 0);
         } else {
@@ -456,7 +484,9 @@ void Auto_Task(void)
         }
         break;
 
-    /* ---------- 圆环：① 往里拐 → ② 绕环 → ③ 往外切 ---------- */
+    /* ---------- 圆环：① 往里拐 → ② 绕环 → ③ 往外切 ----------
+       ★ 现在进不去：AUTO_TRACE1 里进环那一段已用 #if 0 关掉，
+         这一段先留着不动（接回圆环时把那个 #if 0 删了就行）。 */
     case AUTO_LOOP:
         if (s_loop_ph == 1U) {
             Drive(BASE_SPEED, (int16_t)(RING_TURN * s_ring_dir));
