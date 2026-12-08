@@ -5,7 +5,7 @@
 
 typedef enum {
     AUTO_WAIT_START = 0,
-    AUTO_WAIT_VISION,    /* 发车后原地等视觉号码：等到就走，5 秒没等到也走 */
+    AUTO_WAIT_VISION,    /* 发车后原地等视觉号码：等到就走，我目前想的是5秒没等到也走，胆识这样就是固定走二号路线了 */
     AUTO_START,          /* 起步直行，直到压上起跑线又走过去 */
     AUTO_SELECT,         /* 按视觉给的 1/2/3 强行偏一下车头 */
     AUTO_TRACE1,
