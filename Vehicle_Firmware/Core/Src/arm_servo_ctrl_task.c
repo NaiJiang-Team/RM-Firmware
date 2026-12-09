@@ -36,10 +36,11 @@ void StartArmServoCtrlTask(void *argument)
     RC_Frame_t frame={0};
     uint32_t last_ms =0U;
 
-    uint16_t pwm1 =1500U,pwm2 =1500U,pwm3 =2500U,pwm4 =1700U;
+    uint16_t pwm1 =1500U,pwm2 =1500U,pwm3 =2500U,pwm4 =1750U;
     uint8_t mov1 = 0U,mov2 = 0U,mov3 = 0U,mov4 = 0U;
 
     osDelay(200U);
+    HAL_UART_Transmit(&huart2, (uint8_t *)"#255PCSM!", 9U, 50U); //取消自动回中
     BS_Move(4U, pwm4, 1000U);
     osDelay(600U);
     BS_Move(1U, pwm1, 500U);

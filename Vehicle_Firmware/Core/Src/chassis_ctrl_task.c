@@ -97,6 +97,14 @@ void StartChassisCtrlTask(void *argument) {
     float target_rpm[4] = {0};
     /*PID初始化*/
     TIM_HandleTypeDef *const encoders[4] = {&htim2, &htim3, &htim4, &htim8};
+
+    const float fkp[4] = { KP1, KP2, KP3, KP4 };
+    const float fki[4] = { KI1, KI2, KI3, KI4 };
+    const float fkd[4] = { KD1, KD2, KD3, KD4 };
+    const float rkp[4] = { RKP1, RKP2, RKP3, RKP4 };
+    const float rki[4] = { RKI1, RKI2, RKI3, RKI4 };
+    const float rkd[4] = { RKD1, RKD2, RKD3, RKD4 };
+
     PID_t speed_pid[4];
     uint16_t prev_count[4];
 
@@ -248,14 +256,21 @@ void StartChassisCtrlTask(void *argument) {
 
             /*宏定义：电机正转最大占空比和反转最大占空比
              *因为电机对正反转的占空比敏感度差别很大（反转40%≈正转80%） 所以需要单独设置*/
-            float pwm_limit = (ratio < 0.0f) ? BACK_MAX : FRONT_MAX;
+            float pwm_limit = (ratio < 0.0f) ? BACK_MAX : FRONT_MAX; //上限
+            float pwm_ff = (ratio < 0.0f) ? BACK_FF: FRONT_FF; //前馈
             uint32_t drive_ticks = 0U;
+
+            uint8_t rev = (ratio < 0.0f) ? 1U : 0U;
+            speed_pid[i].kp = rev ? rkp[i] : fkp[i];
+            speed_pid[i].ki = rev ? rki[i] : fki[i];
+            speed_pid[i].kd = rev ? rkd[i] : fkd[i]; //根据正反转切换两套不同的pid
+
 
             if (magnitude > 0.0f) {
                 speed_pid[i].target = magnitude * TARGET_SPEED_MAX;
                 speed_pid[i].feedback = actual_rpm;
 
-                float pwm = magnitude * pwm_limit + PID_Calc(&speed_pid[i], dt);
+                float pwm = magnitude * pwm_ff + PID_Calc(&speed_pid[i], dt);
                 drive_ticks = (uint32_t)fminf(fmaxf(pwm, 0.0f), pwm_limit);
             } else {
                 PID_Reset(&speed_pid[i]);

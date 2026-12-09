@@ -18,11 +18,14 @@
 
 #define MAX_MOTOR_RPM  500.0f
 
-#define TARGET_SPEED_MAX 100.0f //推满时PID目标转速 单位：rpm
+#define TARGET_SPEED_MAX 187.6f //推满时PID目标转速 单位：rpm
 #define TURN_WZ 1.20f //旋转系数
 
-#define FRONT_MAX 2800.0f
-#define BACK_MAX 1100.0f
+#define FRONT_MAX 3400.0f //上限
+#define BACK_MAX 1050.0f
+
+#define FRONT_FF 3200.0f //前馈 和上限独立出来
+#define BACK_FF 800.0f
 
 
 void Mecanum_Calculate(float vx,float vy,
