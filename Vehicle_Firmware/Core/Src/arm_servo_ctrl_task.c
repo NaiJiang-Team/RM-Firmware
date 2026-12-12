@@ -36,7 +36,7 @@ void StartArmServoCtrlTask(void *argument)
     RC_Frame_t frame={0};
     uint32_t last_ms =0U;
 
-    uint16_t pwm1 =1500U,pwm2 =1500U,pwm3 =2500U,pwm4 =1750U;
+    uint16_t pwm1 =1500U,pwm2 =1500U,pwm3 =2300U,pwm4 =1750U;
     uint8_t mov1 = 0U,mov2 = 0U,mov3 = 0U,mov4 = 0U;
 
     osDelay(200U);

@@ -64,8 +64,8 @@ static void chassis_mix(int16_t forward,int16_t right,
     }else {
         forward = 0;
     }
-    float right_mps = right / 1000.0f * 0.5f;
-    float forward_mps = forward / 1000.0f* 0.5f;
+    float right_mps = right / 1000.0f * TARGET_SPEED_MPS_MAX;
+    float forward_mps = forward / 1000.0f* TARGET_SPEED_MPS_MAX;
     Mecanum_Calculate(right_mps,forward_mps,0.0f,target_rpm);
 }
 
@@ -84,7 +84,7 @@ void StartChassisCtrlTask(void *argument) {
         GPIO_PIN_3, GPIO_PIN_1,
         GPIO_PIN_9, GPIO_PIN_12
     };
-    const float full_stick_rpm = 0.5f * 60.0f /  //最大转速
+    const float full_stick_rpm = TARGET_SPEED_MPS_MAX * 60.0f /  //最大转速
         (2.0f * PI * WHEEL_RADIUS);
 
     for (unsigned i = 0; i < motor_count; ++i) { // 四路PWM初始化
@@ -267,7 +267,7 @@ void StartChassisCtrlTask(void *argument) {
 
 
             if (magnitude > 0.0f) {
-                speed_pid[i].target = magnitude * TARGET_SPEED_MAX;
+                speed_pid[i].target = magnitude * TARGET_SPEED_RPM_MAX;
                 speed_pid[i].feedback = actual_rpm;
 
                 float pwm = magnitude * pwm_ff + PID_Calc(&speed_pid[i], dt);
