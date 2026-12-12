@@ -18,30 +18,40 @@
 
 
 extern osMessageQueueId_t RC_Queue;
+#define SPIN_CYCLE   5U
+#define SPIN_ON      1U
+#define SPIN_BOOT    8U
 
-/* 自转"间歇"参数：每 SPIN_CYCLE 拍里，前 SPIN_ON 拍给转速，其余拍停。
-   3/2 = 平均 2/3 速（现在）；3/1 = 1/3 速（很慢）；2/1 = 1/2 速。
-   每拍 10ms，停的那一拍感觉不到，但整体会明显变慢。 */
-#define SPIN_CYCLE   3U
-#define SPIN_ON      2U
+#define SPIN_BOOT_WZ 2.4f
+#define SPIN_RUN_WZ  2.0f
 
-/* 自动模式的目标指令，-1000 ~ +1000，和摇杆同一量纲 */
-static int16_t s_auto_forward = 0;   /* 走多快 */
-static int16_t s_auto_turn    = 0;   /* 摆头：正负号决定往哪边摆 */
-static int16_t s_auto_spin    = 0;   /* 0 = 正常走，±1 = 原地自转 */
-static uint8_t s_spin_ph      = 0U;  /* 间歇自转的相位，0 ~ SPIN_CYCLE-1 */
-static uint8_t s_auto_mode    = 0U;  /* 1 = 自动，0 = 手动 */
+//循迹现在的做法：力度固定 TURN_WZ_RUN（反转侧占空比 21.5%，刚过死区），强弱靠"每 TURN_DUTY_CYCLE 拍里给几拍"来调。每一拍的瞬时力度都够，平均强度又能做得很小 —— 死区被绕开。
+
+#define TURN_WZ_RUN      2.0f
+#define TURN_DUTY_CYCLE  10U
+
+//* 自动模式的目标指令，-1000 ~ +1000，和摇杆同一量纲
+static int16_t s_auto_forward = 0;   //走多快
+static int16_t s_auto_turn    = 0;   //摆头：正负号决定往哪边摆
+static int16_t s_auto_spin    = 0;   //0 = 正常走，±1 = 原地自转
+static uint8_t s_spin_ph      = 0U;  //间歇自转的相位，0 ~ SPIN_CYCLE-1
+static uint8_t s_spin_boot    = 0U;  //起转冲刺还剩几拍（< SPIN_BOOT 时全速）
+static uint8_t s_turn_ph      = 0U;  //循迹转向的占空比相位，0 ~ TURN_DUTY_CYCLE-1
+static uint8_t s_auto_mode    = 0U;  //1 = 自动，0 = 手动
 
 //循迹调用
+static volatile int32_t s_odom_cnt = 0 ; //编码器被我写死，只在汇合点进行清零调用
+
 void Chassis_Drive(int16_t forward, int16_t turn)
 {
     s_auto_forward = forward;
     s_auto_turn    = turn;
-    s_auto_spin    = 0;              /* 恢复正常走法 */
-    s_spin_ph      = 0U;             /* 退出自转，间歇相位清零 */
+    s_auto_spin    = 0;              //恢复正常走法
+    s_spin_ph      = 0U;             //退出自转，间歇相位清零
+    s_spin_boot    = 0U;             //下次自转重新冲刺
 }
 
-/* 原地自转：前进量清 0，四个轮子左右两组反着转 */
+//原地自转：前进量清
 void Chassis_Spin(int16_t dir)
 {
     s_auto_forward = 0;
@@ -55,7 +65,26 @@ void Chassis_EStop(void)
     s_auto_turn    = 0;
     s_auto_spin    = 0;
     s_spin_ph      = 0U;
+    s_spin_boot    = 0U;
 }
+
+
+void Odom_Reset(void) {
+    s_odom_cnt = 0;
+}
+
+float Odom_GetMM(void) {
+    return -(float)s_odom_cnt * 0.0384408f;  //我们循迹倒着走
+}
+
+
+
+
+
+
+
+
+
 //将接收到的摇杆数据具体转换成前后左右四个方向(注：目前只有四个平移方向 不存在‘左前’这种组合移动反向)
 static void chassis_mix(int16_t forward,int16_t right,
     float target_rpm[4]) {
@@ -153,60 +182,49 @@ void StartChassisCtrlTask(void *argument) {
         float wz = 0.0f;
 
         if (s_auto_mode != 0U) {
-            /* 自动模式：摇杆、A/D 全部屏蔽，只吃状态机给的量。
-               turn 走自转（摆头），right 走横移（只在对位时非 0）。
-
-               摆头量换算：wz = turn量 × 前进速度 × 10
-               转向半径 r = 1/10 = 10cm，只由这个系数决定。
-
-               为什么加到这里：急弯拐不过去 = 半径比赛道拐角还大。
-               麦轮的半径只能靠这个系数收，没有别的旋钮。
-
-               代价（麦轮的物理限制）：
-                 k = 半车长+半车宽 = 0.1655
-                 系数 6  → 内侧轮刚好停转，半径 16.5cm，最不打滑
-                 系数 8  → 内侧反转 1/3，半径 12.5cm
-                 系数 10 → 内侧反转 2/3，半径 10cm，开始滑 ← 现在
-                 系数 12 → 内侧反转 ≈ 前进量，严重打滑，车原地抖
-               再上就要牺牲抓地了。10 是"能过弯"和"不打滑"的临界。
-               前面的负号管方向：车朝线的反方向摆就把负号删掉。 */
             {
                 if (s_auto_spin != 0) {
-                    /* 原地自转：vy = 0，只给 wz。
-                       左前/左后 = -k·wz，右前/右后 = +k·wz，
-                       左右两组反着转，绕车身中心转。
-
-                       ★ 为什么要"间歇转"而不是把 wz 调小：
-                         反转侧占空比 = ratio × BACK_MAX(1100)，
-                         而 BACK_MAX 只有 FRONT_MAX(2800) 的 39%。
-                         wz 一低于 1.2，反转侧就掉到 13~14%，正好在直流
-                         电机死区（15~20%）里 —— 左半边两个轮子直接不动，
-                         变成"只有一边转"，车不转只会往前蹭。
-                       所以保持 wz=1.2 的力度（两边都有劲），
-                       靠"每 3 拍转 2 拍"把平均速度降到 2/3。
-                       每拍 10ms，停的那一拍只有 10ms，感觉不到顿挫。
-
-                       想更慢：SPIN_ON 改 1（平均 1/3 速）。
-                       想恢复全速：SPIN_ON 改 3 或 SPIN_CYCLE 改 1。 */
                     s_spin_ph++;
                     if (s_spin_ph >= SPIN_CYCLE) { s_spin_ph = 0U; }
+                    if ((s_spin_boot < SPIN_BOOT) || (s_spin_ph < SPIN_ON)) {
+                        float spin_wz = (s_spin_boot < SPIN_BOOT) ? SPIN_BOOT_WZ : SPIN_RUN_WZ;
 
-                    if (s_spin_ph < SPIN_ON) {
+                        if (s_spin_boot < SPIN_BOOT) { s_spin_boot++; }
+
                         Mecanum_Calculate(0.0f,
                                           0.0f,
-                                          -(float)s_auto_spin * 1.2f,
+                                          -(float)s_auto_spin * spin_wz,
                                           target_rpm);
                     } else {
-                        /* 停顿拍：目标转速全 0，PID 把 PWM 收到 0 */
                         Mecanum_Calculate(0.0f, 0.0f, 0.0f, target_rpm);
                     }
                 } else {
                     float vy = s_auto_forward / 1000.0f * 0.5f;
+                    wz = 0.0f;                          /* 沿用外层那个 wz */
 
-                    Mecanum_Calculate(0.0f,
-                                      vy,
-                                      -(float)s_auto_turn / 1000.0f * fabsf(vy) * 10.0f,
-                                      target_rpm);
+                    /* 转向 = 固定力度 + 占空比（详见文件顶部 TURN_* 的说明）。
+                       符号沿用原来的约定：turn > 0 → wz < 0 → 左侧快、右侧慢 → 车头右摆。 */
+                    s_turn_ph++;
+                    if (s_turn_ph >= TURN_DUTY_CYCLE) { s_turn_ph = 0U; }
+
+                    if (s_auto_turn != 0) {
+                        int16_t at = (s_auto_turn > 0) ? s_auto_turn : (int16_t)(-s_auto_turn);
+                        uint8_t duty = TURN_DUTY_CYCLE;      /* 满舵：每拍都给 */
+
+                        if      (at >= 800) { duty = TURN_DUTY_CYCLE; }
+                        else if (at >= 500) { duty = (uint8_t)(TURN_DUTY_CYCLE * 6U / 10U); }
+                        else if (at >= 250) { duty = (uint8_t)(TURN_DUTY_CYCLE * 3U / 10U); }
+                        else                { duty = (uint8_t)(TURN_DUTY_CYCLE * 1U / 10U); }
+
+                        /* 只在占空比窗口内给力。窗口外的几拍 wz 保持 0，
+                           但 vy 一直不退，所以四个轮子的目标都不是 0，
+                           PID 不会因为 magnitude==0 被 Reset —— 断续不会打断积分。 */
+                        if (s_turn_ph < duty) {
+                            wz = (s_auto_turn > 0) ? (-TURN_WZ_RUN) : (+TURN_WZ_RUN);
+                        }
+                    }
+
+                    Mecanum_Calculate(0.0f, vy, wz, target_rpm);
                 }
             }
         } else {
@@ -247,6 +265,7 @@ void StartChassisCtrlTask(void *argument) {
             uint16_t count = (uint16_t)__HAL_TIM_GET_COUNTER(encoders[i]);
             int16_t delta = (int16_t)(uint16_t)(count - prev_count[i]);
             prev_count[i] = count;
+            s_odom_cnt +=(int32_t)delta;
 
             const float counts_per_rev = 1040.0f;
             float actual_rpm = fabsf((float)delta) * 60.0f / (counts_per_rev * dt);

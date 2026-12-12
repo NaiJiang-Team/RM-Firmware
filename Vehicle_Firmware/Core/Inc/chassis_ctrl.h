@@ -17,4 +17,11 @@ void Chassis_Spin(int16_t dir);
 /* 立刻停车 */
 void Chassis_EStop(void);
 
+
+void  Odom_Reset(void);//清零
+
+
+float Odom_GetMM(void);//得数据
+
+
 #endif
