@@ -4,35 +4,34 @@
 #include "main.h"
 #include "vision_rx.h"
 // 1 = 车摆场地右侧，0为左侧
-#define FIELD_SIDE_RIGHT     0
+#define FIELD_SIDE_RIGHT     1
 #define MIRROR_DIR           ((FIELD_SIDE_RIGHT != 0) ? (-1) : (+1))
 #define MIR(d)               ((d) * MIRROR_DIR)
 
 //循迹
 //基础速度。低于 100 buhui转！！！！！！！！！！！！！！！！！！！！！！！！！！！！！！！！！
-#define BASE_SPEED           240
+#define BASE_SPEED           300
 // 满舵时降速的千分比
 #define TURN_SLOW_PERMILLE   300
 /* ---- 选路（第一次五路全压） ---- */
 //五路全压连续几帧才认，3 帧滤掉单帧抖动
 #define SELECT_ALL_FRAMES    3
 //认到之后先往前走多少帧，把横线走完再转
-#define SELECT_EXTRA_FRAMES  75
+#define SELECT_EXTRA_FRAMES  55
 
 
     // 三条路线长度不同，所以各给一个数。单位 ms。
-#define RING_TRIG_R1_MS      14300U
-#define RING_TRIG_R2_MS      14500U
-#define RING_TRIG_R3_MS      13000U
+#define RING_TRIG_R1_MS      12500U            //mandian14300   没电15800
+#define RING_TRIG_R2_MS      13900U
+#define RING_TRIG_R3_MS      13500U
 
-/* 旋转方向：三条路线共用 +1 / -1（会经过 MIR()，跟选路/汇合点同一套约定）。
-   ★ 现在 -1：这是实测"+1 转反"之后翻过来的方向。 */
+//* 旋转方向：三条路线共用 +1 / -1（会经过 MIR()，跟选路/汇合点同一套约定）。现在 -1：这是实测"+1 转反"之后翻过来的方向
 #define RING_SPIN_DIR        (-1)
 
 // 到点之后先停多久泄惯性再转
 #define RING_SETTLE_MS       1000U
-//原地转多少帧进环
-#define RING_SPIN_FRAMES     120U
+/* 找线超时：转了这么久还没压到线，就判定找不着，原路转回来正常走 */
+#define RING_SEARCH_MS       700U
 
 /* 进环之后多久才让"红灯停"生效，ms。进环前不管红灯 */
 #define RING_LIGHT_DELAY_MS  3000U
@@ -55,7 +54,7 @@
 #define VISION_WAIT_MAX_MS   10000    //等视觉要多久
 #define TOTAL_MAX_MS         60000    /* 规则：60 秒总超时 */
 #define ROUTE_DEFAULT        2        /* 没号码时走 2 号 */
-#define ROUTE_MANUAL         1      /* 0 = 交回视觉；1/2/3 = 写死 */
+#define ROUTE_MANUAL         2    /* 0 = 交回视觉；1/2/3 = 写死 */
 
 
 /* ============================== 内部状态 ============================== */
@@ -75,7 +74,9 @@ static uint8_t     s_sel_extra = 0U;      // 认到之后往前送了几帧
 /* ---- 圆环：进循迹时记一个时刻，到点强制转入环 ---- */
 static uint8_t     s_t0_set    = 0U;      // 1 = 已经记下进入循迹的时刻
 static uint32_t    s_t0_ms     = 0U;      /* 进入循迹那一刻，圆环的触发时间从这里算 */
-static uint16_t    s_ring_spin_ph = 0U;   /* 旋转进环的帧计数 */
+static uint16_t    s_ring_spin_ph = 0U;   /* 找线时已经转过去的帧数，回退时按它转回来 */
+static uint8_t     s_ring_back    = 0U;   /* 1 = 没找到线，正在原路转回来 */
+static uint16_t    s_ring_back_ph = 0U;   /* 已经转回来的帧数 */
 static uint8_t     s_ring_done    = 0U;   /* ★ 跨状态保留：1 = 已经强制进过环 */
 static uint32_t    s_ring_done_ms = 0U;   /* 进环那一刻，用来延后红绿灯判定 */
 /* 原地转（选路 / 圆环共用） */
@@ -101,6 +102,8 @@ static void Enter(AutoState_t yrz)
     s_mid_cnt    = 0U;
     s_goal_cnt   = 0U;
     s_ring_spin_ph = 0U;
+    s_ring_back    = 0U;
+    s_ring_back_ph = 0U;
 }
 
 static uint32_t Elapsed(void)
@@ -163,11 +166,11 @@ void Auto_Start(void)
     Vision_Init();
 
     s_start_ms  = HAL_GetTick();
-    s_t0_set    = 0U;                 /* 圆环计时：下一圈重新读时刻 */
+    s_t0_set    = 0U;                 //圆环计时：下一圈重新读时刻
     s_t0_ms     = 0U;
     s_ring_done = 0U;
     s_ring_done_ms = 0U;
-    Odom_Reset();                     /* 上电/重发车，里程从 0 开始 */
+    Odom_Reset();                     //这是一个没有用的编码器
 
     s_route_fix = 0U;
 
@@ -321,7 +324,7 @@ void Auto_Task(void)       //最高优先级
             }
             break;
 
-            // 圆环：到点之后先停一小会儿泄惯性 → 原地旋转进环 → 交回循迹
+            // 圆环：到点之后先停一小会儿泄惯性 → 连续自转找线（中间三路压线就停）→ 交回循迹
 
             case AUTO_LOOP:
             {
@@ -330,13 +333,54 @@ void Auto_Task(void)       //最高优先级
                     break;
                 }
 
-                if (s_ring_spin_ph < RING_SPIN_FRAMES) {
-                    s_ring_spin_ph++;
-                    Chassis_Spin((int8_t)MIR(RING_SPIN_DIR));
+                //连续自转找线（和选路同一招）
+                if (s_ring_back == 0U) {
+                    //每拍都给力，PID 不被清零。方向仍由 RING_SPIN_DIR 决定
+                    Chassis_Drive(0, (int16_t)(MIR(RING_SPIN_DIR) * 1000));
+
+                    // 转到中间三路压线就停
+                    {
+                        uint8_t mid = ((g_tr.s2 != 0U) || (g_tr.s3 != 0U) || (g_tr.s4 != 0U)) ? 1U : 0U;
+
+                        if (mid == 0U) {
+                            s_turn_clear = 1U;      /* 先离开原来那条线 */
+                        }
+
+                        if ((s_turn_clear != 0U) && (mid != 0U)) {
+                            if (s_mid_cnt < 255U) { s_mid_cnt++; }
+                        } else {
+                            s_mid_cnt = 0U;
+                        }
+                    }
+
+                    if (s_mid_cnt >= TURN_FOUND_FRAMES) {   /* 找到线，进环 */
+                        Chassis_EStop();
+                        s_ring_done    = 1U;
+                        s_ring_done_ms = HAL_GetTick();
+                        Enter(AUTO_TRACE1);
+                        break;
+                    }
+
+                    s_ring_spin_ph++;                       //记下转过去多少帧，回退要用
+
+                    /* 转了 RING_SEARCH_MS 还没看到线：放弃，准备原路转回来 */
+                    if (Elapsed() >= (RING_SETTLE_MS + RING_SEARCH_MS)) {
+                        Chassis_EStop();
+                        s_ring_back    = 1U;
+                        s_ring_back_ph = 0U;
+                    }
                     break;
                 }
 
-                //自动化找线
+                //按刚才转过去的帧数原路转回来
+                if (s_ring_back_ph < s_ring_spin_ph) {
+                    s_ring_back_ph++;
+                    Chassis_Drive(0, (int16_t)(-MIR(RING_SPIN_DIR) * 1000));
+                    break;
+                }
+
+                //s_ring_done=1，原地又转一次，来回死循环
+                Chassis_EStop();
                 s_ring_done    = 1U;
                 s_ring_done_ms = HAL_GetTick();
                 Enter(AUTO_TRACE1);
@@ -344,18 +388,19 @@ void Auto_Task(void)       //最高优先级
             }
 
 
-    //原地转：转到中间三路压到线（选路、汇合点 3 号共用） */
+    //原地转：转到中间三路压到线（选路、汇合点 3 号共用）
     case AUTO_CORNER_TURN:
         if (Elapsed() < SPIN_STOP_MS) {
             Chassis_EStop();
             break;
         }
 
-        Chassis_Spin(s_spin_dir);
+
+        Chassis_Drive(0, (int16_t)(s_spin_dir * 1000));
         {
             uint8_t mid = ((g_tr.s2 != 0U) || (g_tr.s3 != 0U) || (g_tr.s4 != 0U)) ? 1U : 0U;
 
-            if (mid == 0U) {                   /* 先离开原来那条线 */
+            if (mid == 0U) {
                 s_turn_clear = 1U;
             }
 

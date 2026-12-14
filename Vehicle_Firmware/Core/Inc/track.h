@@ -61,7 +61,7 @@ typedef struct
 //   |e| = 1.2（中间两路）给 96%。KD = 0.10，只在进弯/出弯那几帧发力。
 //   改权重或 KP 之后这一段的数字要跟着重算，别照旧数字调。
 #define TR_KP               0.80f
-#define TR_KD               0.002f
+#define TR_KD               0.001f
 
 // ---------- 输出量程：±1000 = 满舵 ----------
 #define TR_TURN_MAX         1000

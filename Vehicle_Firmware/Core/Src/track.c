@@ -35,10 +35,7 @@ static uint8_t s_on_ok    = 0U;
 static uint8_t s_lost_ok  = 0U;
 static uint8_t s_side_ok  = 0U;
 
-// ---------------- 圆环：六段时序识别器 ----------------
-// 不是判"某一帧长什么样"，是判"这几帧按顺序出没出现"。
-// 因为入口的张力和出口的张开图案完全一样，只有中间经历过
-// 合拢→单线这个过程，才能证明脚下这个是圆环。
+
 static uint8_t s_ring_st   = 0U; // 0 IDLE / 1 SIDE（张开） / 2 MERGE（合拢） / 3 BACK（等再张开） / 5 LOCK
 static uint8_t s_ring_side = 0U; // 张开在 s1 侧 = 1，在 s5 侧 = 2
 static uint8_t s_ring_c    = 0U; // 当前这一段连续成立了几帧
@@ -173,15 +170,15 @@ float Track_Error(void)
     if (g_tr.s5 != 0U) { sum += W_RIGHT2; cnt++; }
 
     // 一路都没看见 → 脱线。
-    // 不清零、不报 0，保持上一次的误差，让车按原方向继续修。
+    // 不清零、不报 0，保持上一次的误差，让车按原方向继续修
     if (cnt == 0U)
     {
         g_tr_lost = 1U;
         return g_tr_error;
     }
 
-    // 五路全压（整块黑）：+2 +1 0 -1 -2 抵消成 0，车会以为"我正对线"
-    // 然后直冲出去。只有这种"真的分不清哪边"才保持上一次的方向。
+    // 五路全压（整块黑）：+2 +1 0 -1 -2 抵消成 0
+    // 然后直冲出
     if ((cnt >= 5U) && (sum > -0.01f) && (sum < 0.01f))
     {
         g_tr_lost = 0U;

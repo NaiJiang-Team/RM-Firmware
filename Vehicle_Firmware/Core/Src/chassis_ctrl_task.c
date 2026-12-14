@@ -160,7 +160,7 @@ void StartChassisCtrlTask(void *argument) {
         Vision_Poll();
         while (osMessageQueueGet(RC_Queue, &frame, NULL, 0U) == osOK) {
             last_frame_ms = HAL_GetTick();
-            /* ↓↓↓ 新增：判断有没有按 L ↓↓↓ */
+            //新增：判断有没有按 L
             if ((frame.pressed & RC_KEY_DOWN) != 0U) {
                 s_auto_mode = (s_auto_mode != 0U) ? 0U : 1U;
                 if (s_auto_mode != 0U) {
