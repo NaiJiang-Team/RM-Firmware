@@ -17,6 +17,8 @@ void Chassis_Spin(int16_t dir);
 /* 立刻停车 */
 void Chassis_EStop(void);
 
+uint8_t Chassis_IsAuto(void);
+
 
 void  Odom_Reset(void);//清零
 

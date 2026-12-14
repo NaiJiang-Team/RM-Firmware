@@ -10,7 +10,7 @@
 
 //循迹
 //基础速度。低于 100 buhui转！！！！！！！！！！！！！！！！！！！！！！！！！！！！！！！！！
-#define BASE_SPEED           300
+#define BASE_SPEED           240                        //满电时速度必须小于240（实测）
 // 满舵时降速的千分比
 #define TURN_SLOW_PERMILLE   300
 /* ---- 选路（第一次五路全压） ---- */
@@ -22,7 +22,7 @@
 
     // 三条路线长度不同，所以各给一个数。单位 ms。
 #define RING_TRIG_R1_MS      12500U            //mandian14300   没电15800
-#define RING_TRIG_R2_MS      13900U
+#define RING_TRIG_R2_MS      13300U           //满电13300
 #define RING_TRIG_R3_MS      13500U
 
 //* 旋转方向：三条路线共用 +1 / -1（会经过 MIR()，跟选路/汇合点同一套约定）。现在 -1：这是实测"+1 转反"之后翻过来的方向
@@ -42,12 +42,13 @@
 /* 转之前静止多久 */
 #define SPIN_STOP_MS         300
 
-/* ---- 终点 ---- */
-/* 强制进环之后，五路全压连续几帧才停 */
+//终点
+//进环之后五路全压连续几帧
 #define GOAL_FRAMES          2
-/* 进环之后多久才开始判终点，ms。★ 现在 10 秒：
-   环后前 10 秒里出现的五路全压（直角、横线、污点）一律不当终点。 */
-#define GOAL_ARM_MS          10000U
+//进环之后多久才开始判终点
+#define GOAL_ARM_MS          6000U
+//终点等待时间
+#define GOAL_WAIT_MS         1500U
 
 // 保护性超时
 #define START_MAX_MS         3000     /* 起步 3 秒还没压到线就往下走 */
@@ -86,8 +87,7 @@ static uint8_t     s_mid_cnt    = 0U;     /* 中间三路压线连续帧数 */
 /* 终点 */
 static uint8_t     s_goal_cnt = 0U;
 
-
-/* ============================== 小工具 ============================== */
+// 函数工具
 
 /* 注意：s_t0_set / s_ring_done 不在这里清，它们要跨状态保留 */
 static void Enter(AutoState_t yrz)
@@ -157,7 +157,7 @@ static void Drive(int16_t base, int16_t turn)
 }
 
 
-/* ============================== 对外接口 ============================== */
+// 对外接口
 
 void Auto_Start(void)
 {
@@ -311,7 +311,7 @@ void Auto_Task(void)       //最高优先级
                 if (s_goal_cnt >= GOAL_FRAMES) {
                     s_goal_cnt = 0U;
                     Chassis_EStop();
-                    Enter(AUTO_STOP);
+                    Enter(AUTO_FINISH);
                     break;
                 }
             }
@@ -353,7 +353,7 @@ void Auto_Task(void)       //最高优先级
                         }
                     }
 
-                    if (s_mid_cnt >= TURN_FOUND_FRAMES) {   /* 找到线，进环 */
+                    if (s_mid_cnt >= TURN_FOUND_FRAMES) {   //找到线，进环
                         Chassis_EStop();
                         s_ring_done    = 1U;
                         s_ring_done_ms = HAL_GetTick();
@@ -418,8 +418,43 @@ void Auto_Task(void)       //最高优先级
         }
         break;
 
+        case AUTO_FINISH:
+            //本质复制粘贴了旋转找线12.14
+            if (Elapsed() >= GOAL_WAIT_MS) {
+                Chassis_Drive(0, (int16_t)(MIR(RING_SPIN_DIR) * 1000));
+                {
+                    uint8_t mid = ((g_tr.s1 !=0)||(g_tr.s2 != 0U) || (g_tr.s3 != 0U) || (g_tr.s4 != 0U)||(g_tr.s5!=0)) ? 1U : 0U;
+                    uint8_t yrz = ((g_tr.s3 != 0U) && (g_tr.s1 == 0U) && (g_tr.s2 == 0U) &&
+               (g_tr.s4 == 0U) && (g_tr.s5 == 0U)) ? 1U : 0U;
+                    if (mid == 0U) {
+                        s_turn_clear = 1U;      //先离开原来那条线
+                    }
+
+                    if ((s_turn_clear != 0U) && (yrz != 0U)) {
+                        if (s_mid_cnt < 255U) { s_mid_cnt++; }
+                    } else {
+                        s_mid_cnt = 0U;
+                    }
+                }
+
+                if (s_mid_cnt >=3U ) {
+                    Chassis_EStop();
+                    s_ring_done_ms = HAL_GetTick();
+                    Enter(AUTO_STOP);
+                    break;
+                }
+                if (Elapsed() >= (GOAL_WAIT_MS + 2000U)) {
+                    Chassis_EStop();
+                    Enter(AUTO_STOP);
+                    break;
+                }
+            }
+            break;                  //缺失机械臂控制！！！！！！！！！！！！！
+
     case AUTO_STOP:
+
     case AUTO_FAIL:
+
     default:
         Chassis_EStop();
         break;

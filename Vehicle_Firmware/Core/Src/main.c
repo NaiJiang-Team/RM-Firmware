@@ -27,6 +27,7 @@
 /* USER CODE BEGIN Includes */
 #include "rc_rx.h"
 #include "bus_servo.h"
+#include "beep.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -97,12 +98,13 @@ int main(void)
   MX_TIM3_Init();
   MX_TIM4_Init();
   MX_TIM8_Init();
-  MX_UART4_Init();
+  MX_UART5_Init();
   MX_USART2_UART_Init();
   /* USER CODE BEGIN 2 */
   RC_Init(&huart3);
   HAL_HalfDuplex_EnableTransmitter(&huart2);
   BS_Init(&huart2);
+  BEEP_Init();
   /* USER CODE END 2 */
 
   /* Init scheduler */
@@ -186,7 +188,10 @@ void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
     HAL_IncTick();
   }
   /* USER CODE BEGIN Callback 1 */
-
+  if (htim->Instance == TIM7)      /* 蜂鸣器：半周期翻一次 PC10 */
+  {
+    BEEP_Toggle();
+  }
   /* USER CODE END Callback 1 */
 }
 

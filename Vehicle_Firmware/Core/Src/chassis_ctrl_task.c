@@ -13,6 +13,7 @@
 #include "chassis_mecanum.h"
 #include "auto_state.h"
 #include "vision_rx.h"
+#include "music.h"
 
 
 
@@ -37,7 +38,7 @@ static int16_t s_auto_spin    = 0;   //0 = 正常走，±1 = 原地自转
 static uint8_t s_spin_ph      = 0U;  //间歇自转的相位，0 ~ SPIN_CYCLE-1
 static uint8_t s_spin_boot    = 0U;  //起转冲刺还剩几拍（< SPIN_BOOT 时全速）
 static uint8_t s_turn_ph      = 0U;  //循迹转向的占空比相位，0 ~ TURN_DUTY_CYCLE-1
-static uint8_t s_auto_mode    = 0U;  //1 = 自动，0 = 手动
+static volatile uint8_t s_auto_mode = 0U;  //1 = 自动，0 = 手动
 
 //循迹调用
 static volatile int32_t s_odom_cnt = 0 ; //编码器被我写死，只在汇合点进行清零调用
@@ -167,6 +168,19 @@ void StartChassisCtrlTask(void *argument) {
                     Auto_Start();
                 } else {
                     Auto_Abort();      /* 内部会 Chassis_EStop() */
+                }
+            }
+
+            if ((frame.pressed & RC_KEY_5) != 0U) {
+                if (s_auto_mode == 0U) {
+                    if (g_music_on == 0U) {
+                        g_music_on = 1U;
+                        g_music_track = 1U;
+                    } else if (g_music_track != 0U) {
+                        g_music_track = 0U;
+                    } else {
+                        g_music_on = 0U;
+                    }
                 }
             }
 
@@ -314,4 +328,9 @@ void StartChassisCtrlTask(void *argument) {
         osDelay(10U);
     }
     /* USER CODE END StartChassisCtrlTask */
+}
+
+uint8_t Chassis_IsAuto(void)
+{
+    return s_auto_mode;
 }

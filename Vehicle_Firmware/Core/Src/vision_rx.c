@@ -5,7 +5,7 @@
  * 视觉模块 —— 现在全是模拟。
  * 等 OpenMV 好了只改这个文件内部，状态机一行都不用动。
  *
- * 以后接 UART4：在 Vision_Init 里开接收中断，
+ * 以后接 UART5：在 Vision_Init 里开接收中断，
  * 收到 '1'/'2'/'3' 填 s_route，收到 'R'/'G'/'Y' 填 s_light，
  * 然后把下面两个 Get 函数改成返回接收到的值就行。
  */
@@ -46,12 +46,12 @@ void Vision_Init(void)
     s_light      = LIGHT_NONE;
     tick_color   = 0U;
 
-    HAL_UART_Receive_IT(&huart4, &v_rx_byte, 1U);
+    HAL_UART_Receive_IT(&huart5, &v_rx_byte, 1U);
 }
 
 
 
-//开始，这是我的精心力作12/3
+//开始，这是我的精心力作1/2/3
 void Vision_PushByte(uint8_t b)
 {
     if (b == (uint8_t)'\r') {

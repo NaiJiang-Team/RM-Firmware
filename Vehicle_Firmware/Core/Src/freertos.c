@@ -28,6 +28,7 @@
 #include "rc_rx.h"
 #include "tim.h"
 #include "usart.h"
+#include "music.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -69,6 +70,13 @@ const osThreadAttr_t ArmServoCtrl_attributes = {
   .name = "ArmServoCtrl",
   .stack_size = 192 * 4,
   .priority = (osPriority_t) osPriorityLow3,
+};
+/* Definitions for Music */            //全新力作
+osThreadId_t MusicTaskHandle;
+const osThreadAttr_t MusicTask_attributes = {
+  .name = "Music",
+  .stack_size = 192 * 4,
+  .priority = (osPriority_t) osPriorityLow,
 };
 /* Definitions for Arm_RC_Queue */
 osMessageQueueId_t Arm_RC_QueueHandle;
@@ -129,6 +137,7 @@ void MX_FREERTOS_Init(void) {
 
   /* USER CODE BEGIN RTOS_THREADS */
   /* add threads, ... */
+  MusicTaskHandle = osThreadNew(StartMusicTask, NULL, &MusicTask_attributes);
   /* USER CODE END RTOS_THREADS */
 
   /* USER CODE BEGIN RTOS_EVENTS */

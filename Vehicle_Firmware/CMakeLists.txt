@@ -62,6 +62,8 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
         Core/Src/arm_servo_ctrl_task.c
         Core/Src/chassis_mecanum.c
         Core/Src/pid.c
+        Core/Src/beep.c
+        Core/Src/music.c
 )
 
 # Add include paths

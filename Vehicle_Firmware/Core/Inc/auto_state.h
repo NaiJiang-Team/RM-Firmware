@@ -5,11 +5,12 @@
 
 typedef enum {
     AUTO_WAIT_START = 0,
-    AUTO_WAIT_VISION,    /* 发车后原地等视觉号码：等到就走，5 秒没等到也走 */
-    AUTO_START,          /* 起步直行，直到压上起跑线又走过去 */
-    AUTO_SELECT,         /* 五路全压：按路线号转一下车头，转到分支线 */
-    AUTO_TRACE1,         /* 循迹（汇合点、终点都在这里面处理；直角不再特判） */
-    AUTO_CORNER_TURN,    /* 原地转，转到中间三路压线（选路、汇合点 3 号共用） */
+    AUTO_WAIT_VISION,    //发车后原地等视觉号码：等到就走，5 秒没等到也走
+    AUTO_START,          //起步直行，直到压上起跑线又走过去
+    AUTO_SELECT,             //五路全压：按路线号转一下车头，转到分支线
+    AUTO_TRACE1,         //循迹
+    AUTO_CORNER_TURN, //原地转，转到中间三路压线
+    AUTO_FINISH,           //借鉴李广昕的思路，调用舵机放下积木（感谢思路提供）
     AUTO_LOOP,
     AUTO_STOP,
     AUTO_FAIL
