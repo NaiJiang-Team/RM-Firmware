@@ -36,11 +36,11 @@ void StartArmServoCtrlTask(void *argument)
     RC_Frame_t frame={0};
     uint32_t last_ms =0U;
 
-    uint16_t pwm1 =1500U,pwm2 =1500U,pwm3 =2300U,pwm4 =1750U;
+    uint16_t pwm1 =1800U,pwm2 =1500U,pwm3 =1100U,pwm4 =1000U;
     uint8_t mov1 = 0U,mov2 = 0U,mov3 = 0U,mov4 = 0U;
 
-    osDelay(200U);
-    HAL_UART_Transmit(&huart2, (uint8_t *)"#255PCSM!", 9U, 50U); //取消自动回中
+    osDelay(500U);
+    // HAL_UART_Transmit(&huart2, (uint8_t *)"#255PCSM!", 9U, 50U); //取消自动回中
     BS_Move(4U, pwm4, 1000U);
     osDelay(600U);
     BS_Move(1U, pwm1, 500U);
@@ -49,7 +49,7 @@ void StartArmServoCtrlTask(void *argument)
     osDelay(600U);
     BS_Move(3U, pwm3, 1000U);
     osDelay(600U);
-
+    BS_Move(4U, pwm4, 1000U);
 
     for (;;) {
         while (osMessageQueueGet(Arm_RC_QueueHandle,&frame,NULL, 0U) == osOK) {
@@ -62,18 +62,18 @@ void StartArmServoCtrlTask(void *argument)
         if (online) {
 
             step4 = -frame.axis[2]/32;
-            step2 = frame.axis[3]/16;
+            step2 = frame.axis[3]/32;
 
-            if (frame.keys & RC_KEY_S) step3 = 50;
-            if (frame.keys & RC_KEY_W) step3 = -50;
+            if (frame.keys & RC_KEY_S) step3 = 25;
+            if (frame.keys & RC_KEY_W) step3 = -25;
 
-            if (frame.keys & RC_KEY_RIGHT) step1 = 50;
-            if (frame.keys & RC_KEY_LEFT) step1 = -50;
+            if (frame.keys & RC_KEY_RIGHT) step1 = 25;
+            if (frame.keys & RC_KEY_LEFT) step1 = -25;
         }
 
         Servo_Step(1U,&pwm1,&mov1,step1,1200U,2200U);
         Servo_Step(2U,&pwm2,&mov2,step2,1000U,2000U);
-        Servo_Step(3U,&pwm3,&mov3,step3,1250U,2500U);
+        Servo_Step(3U,&pwm3,&mov3,step3,1000U,2500U);
         Servo_Step(4U,&pwm4,&mov4,step4,1000U,2100U);
         osDelay(100);
         
