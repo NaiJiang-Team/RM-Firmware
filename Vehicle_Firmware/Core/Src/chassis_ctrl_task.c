@@ -162,7 +162,7 @@ void StartChassisCtrlTask(void *argument) {
         while (osMessageQueueGet(RC_Queue, &frame, NULL, 0U) == osOK) {
             last_frame_ms = HAL_GetTick();
             //新增：判断有没有按 L
-            if ((frame.pressed & RC_KEY_DOWN) != 0U) {
+            if ((frame.pressed & RC_KEY_3) != 0U) {
                 s_auto_mode = (s_auto_mode != 0U) ? 0U : 1U;
                 if (s_auto_mode != 0U) {
                     Auto_Start();
@@ -246,7 +246,7 @@ void StartChassisCtrlTask(void *argument) {
             HAL_GetTick() - last_frame_ms < RC_TIMEOUT_MS) {
                 forward =-frame.axis[1];  // 这一路是前后
                 right   = frame.axis[0];  // 这一路是左右
-                turn_keys = frame.keys & (RC_KEY_A | RC_KEY_D); // 检测按键A || D
+                turn_keys = frame.keys & (RC_KEY_A | RC_KEY_W); // 检测按键A || D
             }
             if (turn_keys == 0U) {
                 chassis_mix(forward, right, target_rpm);
@@ -255,7 +255,7 @@ void StartChassisCtrlTask(void *argument) {
                 if (turn_keys == RC_KEY_A) {
                     wz = TURN_WZ;
                 }
-                else if (turn_keys == RC_KEY_D) {
+                else if (turn_keys == RC_KEY_W) {
                     wz = -TURN_WZ;
                 }
                 Mecanum_Calculate(0.0f, 0.0f, wz, target_rpm);
