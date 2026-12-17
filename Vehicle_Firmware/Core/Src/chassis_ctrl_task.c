@@ -26,18 +26,18 @@ extern osMessageQueueId_t RC_Queue;
 #define SPIN_BOOT_WZ 2.4f
 #define SPIN_RUN_WZ  2.0f
 
-//循迹现在的做法：力度固定 TURN_WZ_RUN（反转侧占空比 21.5%，刚过死区），强弱靠"每 TURN_DUTY_CYCLE 拍里给几拍"来调。每一拍的瞬时力度都够，平均强度又能做得很小 —— 死区被绕开。
+//循迹现在的做法
 
 #define TURN_WZ_RUN      2.0f
 #define TURN_DUTY_CYCLE  10U
 
-//* 自动模式的目标指令，-1000 ~ +1000，和摇杆同一量纲
+//自动模式的目标指令，-1000 ~ +1000，和摇杆同一量纲
 static int16_t s_auto_forward = 0;   //走多快
 static int16_t s_auto_turn    = 0;   //摆头：正负号决定往哪边摆
 static int16_t s_auto_spin    = 0;   //0 = 正常走，±1 = 原地自转
-static uint8_t s_spin_ph      = 0U;  //间歇自转的相位，0 ~ SPIN_CYCLE-1
-static uint8_t s_spin_boot    = 0U;  //起转冲刺还剩几拍（< SPIN_BOOT 时全速）
-static uint8_t s_turn_ph      = 0U;  //循迹转向的占空比相位，0 ~ TURN_DUTY_CYCLE-1
+static uint8_t s_spin_ph      = 0U;  //间歇自转的相位
+static uint8_t s_spin_boot    = 0U;  //起转冲刺还剩几拍
+static uint8_t s_turn_ph      = 0U;  //循迹转向的占空比相位
 static volatile uint8_t s_auto_mode = 0U;  //1 = 自动，0 = 手动
 
 //循迹调用
@@ -161,7 +161,7 @@ void StartChassisCtrlTask(void *argument) {
         Vision_Poll();
         while (osMessageQueueGet(RC_Queue, &frame, NULL, 0U) == osOK) {
             last_frame_ms = HAL_GetTick();
-            //新增：判断有没有按 L
+            //新增：判断有没有按
             if ((frame.pressed & RC_KEY_3) != 0U) {
                 s_auto_mode = (s_auto_mode != 0U) ? 0U : 1U;
                 if (s_auto_mode != 0U) {
@@ -246,7 +246,7 @@ void StartChassisCtrlTask(void *argument) {
             HAL_GetTick() - last_frame_ms < RC_TIMEOUT_MS) {
                 forward =-frame.axis[1];  // 这一路是前后
                 right   = frame.axis[0];  // 这一路是左右
-                turn_keys = frame.keys & (RC_KEY_A | RC_KEY_W); // 检测按键A || D
+                turn_keys = frame.keys & (RC_KEY_A | RC_KEY_D); // 检测按键A || D
             }
             if (turn_keys == 0U) {
                 chassis_mix(forward, right, target_rpm);
@@ -255,7 +255,7 @@ void StartChassisCtrlTask(void *argument) {
                 if (turn_keys == RC_KEY_A) {
                     wz = TURN_WZ;
                 }
-                else if (turn_keys == RC_KEY_W) {
+                else if (turn_keys == RC_KEY_D) {
                     wz = -TURN_WZ;
                 }
                 Mecanum_Calculate(0.0f, 0.0f, wz, target_rpm);
@@ -321,9 +321,9 @@ void StartChassisCtrlTask(void *argument) {
             __HAL_TIM_SET_COMPARE(&htim1, channels[i], compare);
         }
 
-        /* ↓↓↓ 新增：状态机跟底盘同一个 10ms 节拍，放在一拍的最后推进 ↓↓↓ */
+
         if (s_auto_mode != 0U) { Auto_Task(); }   /* 只写 s_auto_*，下一拍 139 行读走 */
-        /* ↑↑↑ 新增结束 ↑↑↑ */
+
 
         osDelay(10U);
     }

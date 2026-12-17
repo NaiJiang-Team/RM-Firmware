@@ -3,6 +3,7 @@
 #include "track.h"
 #include "main.h"
 #include "vision_rx.h"
+#include "arm_auto.h"
 // 1 = 车摆场地右侧，0为左侧
 #define FIELD_SIDE_RIGHT     1
 #define MIRROR_DIR           ((FIELD_SIDE_RIGHT != 0) ? (-1) : (+1))
@@ -31,24 +32,24 @@
 // 到点之后先停多久泄惯性再转
 #define RING_SETTLE_MS       1000U
 /* 找线超时：转了这么久还没压到线，就判定找不着，原路转回来正常走 */
-#define RING_SEARCH_MS       700U
+#define RING_SEARCH_MS       500U
 
-/* 进环之后多久才让"红灯停"生效，ms。进环前不管红灯 */
+// 进环之后多久才让"红灯停"生效，ms。进环前不管红灯
 #define RING_LIGHT_DELAY_MS  3000U
 
-/* ---- 原地转（选路 / 汇合点共用） ---- */
+//（选路 / 汇合点共用）
 /* 转的过程中"中间三路压线"连续几帧算找到线 */
 #define TURN_FOUND_FRAMES    3
-/* 转之前静止多久 */
+// 转之前静止多久
 #define SPIN_STOP_MS         300
 
 //终点
 //进环之后五路全压连续几帧
 #define GOAL_FRAMES          2
 //进环之后多久才开始判终点
-#define GOAL_ARM_MS          6000U
+#define GOAL_ARM_MS          5000U
 //终点等待时间
-#define GOAL_WAIT_MS         1500U
+#define GOAL_WAIT_MS         1000U
 
 // 保护性超时
 #define START_MAX_MS         3000     /* 起步 3 秒还没压到线就往下走 */
@@ -86,6 +87,7 @@ static uint8_t     s_mid_cnt    = 0U;     /* 中间三路压线连续帧数 */
 
 /* 终点 */
 static uint8_t     s_goal_cnt = 0U;
+static uint8_t     s_fin_ph   = 0U;
 
 // 函数工具
 
@@ -101,6 +103,7 @@ static void Enter(AutoState_t yrz)
     s_turn_clear = 0U;
     s_mid_cnt    = 0U;
     s_goal_cnt   = 0U;
+    s_fin_ph     = 0U;
     s_ring_spin_ph = 0U;
     s_ring_back    = 0U;
     s_ring_back_ph = 0U;
@@ -180,6 +183,7 @@ void Auto_Start(void)
 void Auto_Abort(void)
 {
     Chassis_EStop();
+    g_arm_stop_ms = HAL_GetTick();
     Enter(AUTO_WAIT_START);
 }
 
@@ -195,10 +199,10 @@ void Auto_Task(void)       //最高优先级
 {
     Track_Read();
 
-    /* 60 秒总超时：到点强制停 */
+    //60 秒总超时：到点强制停
     if ((s_state != AUTO_WAIT_START) && (s_state != AUTO_STOP) &&
         (s_state != AUTO_FAIL) &&
-        ((HAL_GetTick() - s_start_ms) > TOTAL_MAX_MS)) {
+        ((HAL_GetTick() - s_start_ms) >= TOTAL_MAX_MS)) {
         Chassis_EStop();
         Enter(AUTO_STOP);
         return;
@@ -419,6 +423,14 @@ void Auto_Task(void)       //最高优先级
         break;
 
         case AUTO_FINISH:
+            if (s_fin_ph == 1U) {
+                if (g_arm_busy != 0U) { s_fin_ph = 2U; }
+                break;
+            }
+            if (s_fin_ph == 2U) {
+                if (g_arm_busy == 0U) { Enter(AUTO_STOP); }
+                break;
+            }
             //本质复制粘贴了旋转找线12.14
             if (Elapsed() >= GOAL_WAIT_MS) {
                 Chassis_Drive(0, (int16_t)(MIR(RING_SPIN_DIR) * 1000));
@@ -439,8 +451,9 @@ void Auto_Task(void)       //最高优先级
 
                 if (s_mid_cnt >=3U ) {
                     Chassis_EStop();
-                    s_ring_done_ms = HAL_GetTick();
-                    Enter(AUTO_STOP);
+                    g_arm_stop_ms = s_start_ms + TOTAL_MAX_MS;
+                    g_arm_cmd = 1U;
+                    s_fin_ph = 1U;
                     break;
                 }
                 if (Elapsed() >= (GOAL_WAIT_MS + 2000U)) {
@@ -449,7 +462,7 @@ void Auto_Task(void)       //最高优先级
                     break;
                 }
             }
-            break;                  //缺失机械臂控制！！！！！！！！！！！！！
+            break;
 
     case AUTO_STOP:
 

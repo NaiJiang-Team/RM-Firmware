@@ -44,6 +44,8 @@ add_executable(${CMAKE_PROJECT_NAME}
         Core/Src/vision_rx.c
         Core/Inc/bus_servo.h
         Core/Src/bus_servo.c
+        Core/Inc/arm_auto.h
+        Core/Src/arm_auto.c
 )
 
 # Add STM32CubeMX generated sources

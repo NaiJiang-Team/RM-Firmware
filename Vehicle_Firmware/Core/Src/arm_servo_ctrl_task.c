@@ -1,6 +1,7 @@
 #include "cmsis_os.h"
 #include "rc_rx.h"
 #include "bus_servo.h"
+#include "arm_auto.h"
 
 extern osMessageQueueId_t Arm_RC_QueueHandle;
 
@@ -86,6 +87,29 @@ void StartArmServoCtrlTask(void *argument)
 
     for (;;)
     {
+        if (g_arm_cmd != 0U)
+        {
+            uint16_t pos[4];
+
+            pos[0] = pwm1;
+            pos[1] = pwm2;
+            pos[2] = pwm3;
+            pos[3] = pwm4;
+            g_arm_cmd = 0U;
+            g_arm_busy = 1U;
+            Arm_AutoRun(pos);
+            pwm1 = pos[0];
+            pwm2 = pos[1];
+            pwm3 = pos[2];
+            pwm4 = pos[3];
+            dir1 = 0; dir2 = 0; dir3 = 0; dir4 = 0;
+            g_arm_busy = 0U;
+            while (osMessageQueueGet(Arm_RC_QueueHandle, &frame, NULL, 0U) == osOK) {}
+            frame.online = 0U;
+            last_ms = HAL_GetTick();
+            continue;
+        }
+
         uint16_t pressed_all = 0U;
         while (osMessageQueueGet(Arm_RC_QueueHandle, &frame, NULL, 0U) == osOK)
         {
@@ -99,20 +123,20 @@ void StartArmServoCtrlTask(void *argument)
         if (online)
         {
             /* 摇杆：超过死区（axis != 0）就给方向 +1 / -1 */
-            if (frame.axis[2] > 0) d4 = -1;
-            else if (frame.axis[2] < 0) d4 = 1;
+            if (frame.axis[2] > 0) d1 = -1;
+            else if (frame.axis[2] < 0) d1 = 1;
 
 
 
             /* 按键：同时按下时互锁为 0 */
             if ((frame.keys & RC_KEY_S) && !(frame.keys & RC_KEY_D)) d3 = -1;
-            if ((frame.keys & RC_KEY_D) && !(frame.keys & RC_KEY_S)) d3 = 1;
+            if ((frame.keys & RC_KEY_W) && !(frame.keys & RC_KEY_S)) d3 = 1;
 
-            if ((frame.keys & RC_KEY_UP) && !(frame.keys & RC_KEY_RIGHT)) d1 =  -1;
-            if ((frame.keys & RC_KEY_RIGHT) && !(frame.keys & RC_KEY_UP)) d1 = 1;
+            if ((frame.keys & RC_KEY_UP) && !(frame.keys & RC_KEY_DOWN)) d4 =  -1;
+            if ((frame.keys & RC_KEY_DOWN) && !(frame.keys & RC_KEY_UP)) d4 = 1;
 
-            if ((frame.keys & RC_KEY_LEFT) && !(frame.keys & RC_KEY_DOWN)) d2 =  -1;
-            if ((frame.keys & RC_KEY_DOWN)  && !(frame.keys & RC_KEY_LEFT)) d2 = 1;
+            if (frame.axis[3] > 0) d2 = -1;                     //操作手火热改键位
+            else if (frame.axis[3] < 0) d2 = 1;
         }
         /*预设角电控
          * 因为做预设的时候夹爪还没优化 所以就先把夹爪的代码注释了
