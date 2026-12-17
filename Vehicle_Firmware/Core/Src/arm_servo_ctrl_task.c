@@ -21,6 +21,12 @@ static void Servo_Run(uint8_t id, uint16_t *pwm, int8_t *dir,
         if (new_dir == 0)
         {
             BS_Stop(id);                       //松手即停
+            osKernelRestoreLock(lock);
+            osDelay(2U); //隔2s后再发第二次指令（丢包保护）
+
+            lock = osKernelLock();
+            BS_Stop(id);
+            osKernelRestoreLock(lock);
         }
         else
         {
@@ -31,8 +37,14 @@ static void Servo_Run(uint8_t id, uint16_t *pwm, int8_t *dir,
             if (t_ms > 9999U) t_ms = 9999U;
 
             BS_Move(id, target, (uint16_t)t_ms);  //只发一次 防止丢包造成卡顿
+            osKernelRestoreLock(lock);
+            osDelay(2U);
+            lock = osKernelLock();
+            BS_Move(id, target, (uint16_t)t_ms);
+            osKernelRestoreLock(lock);
+
         }
-        osKernelRestoreLock(lock); //恢复调度器 解除暂停限制
+        // osKernelRestoreLock(lock); //恢复调度器 解除暂停限制
         *dir = new_dir;
     }
 
@@ -53,7 +65,7 @@ void StartArmServoCtrlTask(void *argument)
     uint32_t last_ms = 0U;
 
     /* 初始姿态 */
-    uint16_t pwm1 = 2000U, pwm2 = 1600U, pwm3 = 1010U, pwm4 = 980U;
+    uint16_t pwm1 = 1500U, pwm2 = 1600U, pwm3 = 1010U, pwm4 = 980U;
     /* 当前运动方向*/
     int8_t   dir1 = 0,     dir2 = 0,     dir3 = 0,     dir4 = 0;
 
@@ -108,7 +120,7 @@ void StartArmServoCtrlTask(void *argument)
         if (online && ((pressed_all & RC_KEY_1) != 0U)) //收纳预设角
         {
             // pwm1 = 2000U,
-            pwm2 = 1600U, pwm3 = 1010U, pwm4 = 980U;
+            pwm2 = 1650U, pwm3 = 1010U, pwm4 = 980U;
             dir1 = 0;     dir2 = 0;     dir3 = 0;     dir4 = 0;
 
             BS_Move(4U, pwm4, 1000U); osDelay(1050U);
@@ -121,38 +133,38 @@ void StartArmServoCtrlTask(void *argument)
             }
         if (online && ((pressed_all & RC_KEY_2) != 0U)) //夹取预设角1
         {
-            // pwm1 = 2000U,
-            pwm2 = 1600U, pwm3 = 1410U, pwm4 = 1700U;
+            pwm1 = 2000U,pwm2 = 1600U, pwm3 = 1410U, pwm4 = 1700U;
             dir1 = 0;     dir2 = 0;     dir3 = 0;     dir4 = 0;
 
             BS_Move(3U, pwm3, 1000U); osDelay(1050U);
+            BS_Move(1U, pwm1, 500U); osDelay(550U);
             BS_Move(4U, pwm4, 1000U); osDelay(1050U);
             BS_Move(2U, pwm2, 500U); osDelay(550U);
-            // BS_Move(1U, pwm1, 500U); osDelay(550U);
+
 
             while (osMessageQueueGet(Arm_RC_QueueHandle, &frame, NULL, 0U) == osOK) {}
             continue;
         }
         if (online && ((pressed_all & RC_KEY_4) != 0U)) //夹取预设角2
         {
-            // pwm1 = 2000U,
-            pwm2 = 1600U, pwm3 = 1410U, pwm4 = 1700U;
+            pwm1 = 1300U,pwm2 = 1600U, pwm3 = 1410U, pwm4 = 1700U;
             dir1 = 0;     dir2 = 0;     dir3 = 0;     dir4 = 0;
 
             BS_Move(3U, pwm3, 1000U); osDelay(1050U);
+            BS_Move(1U, pwm1, 500U); osDelay(550U);
             BS_Move(4U, pwm4, 1000U); osDelay(1050U);
             // BS_Move(2U, pwm2, 500U); osDelay(550U);
-            // BS_Move(1U, pwm1, 500U); osDelay(550U);
-            BS_Move(2U, 950U, 500U); osDelay(550U);
-            BS_Move(4U, 1900U, 500U); osDelay(550U);
-            BS_Move(3U, 1310U, 500U); osDelay(550U);
+            pwm2 = 950U, pwm3 = 1310U, pwm4 = 1900U;
+            BS_Move(2U, pwm2, 500U); osDelay(550U);
+            BS_Move(4U, pwm4, 500U); osDelay(550U);
+            BS_Move(3U, pwm3, 500U); osDelay(550U);
 
 
             while (osMessageQueueGet(Arm_RC_QueueHandle, &frame, NULL, 0U) == osOK) {}
             continue;
         }
         /* 最后一个参数是速度（脉宽/秒）：觉得快改小、觉得慢改大 */
-        Servo_Run(1U, &pwm1, &dir1, d1, 1200U, 2200U, 250U);
+        Servo_Run(1U, &pwm1, &dir1, d1, 1200U, 2500U, 250U);
         Servo_Run(2U, &pwm2, &dir2, d2, 1000U, 2000U, 300U);
         Servo_Run(3U, &pwm3, &dir3, d3,  800U, 2500U, 250U);
         Servo_Run(4U, &pwm4, &dir4, d4, 870U, 2100U, 300U);
