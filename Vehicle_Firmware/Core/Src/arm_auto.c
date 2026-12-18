@@ -15,13 +15,13 @@ typedef struct {
 } ArmPose_t;
 
 static const ArmPose_t ARM_PLACE_SEQ[] = {
-    { {1500U, 1500U, 2300U, 1750U}, 300U },
-    { {1500U, 1500U, 1900U, 1750U}, 500U },
-    { {1500U, 1500U, 1900U, 1300U}, 500U },
-    { {1500U, 1500U, 2300U, 1300U}, 400U },
+    { {1650U, 1600U, 1510U, 1510U}, 200U },
+    { {1650U, 1700U, 1400U, 1710U}, 200U },
+    { {1300U, 1700U, 1400U, 1730U}, 200U },
+    { {1300U, 1500U, 1400U, 1400U}, 200U },
 };
 #define ARM_PLACE_N (sizeof(ARM_PLACE_SEQ) / sizeof(ARM_PLACE_SEQ[0]))      //AI建议加的，的边界
-#define ARM_MOVE_MS 400U
+#define ARM_MOVE_MS 1000U
 
 static uint8_t Arm_Stopped(void)
 {

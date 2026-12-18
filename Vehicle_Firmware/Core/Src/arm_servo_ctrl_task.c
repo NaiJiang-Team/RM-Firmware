@@ -123,8 +123,8 @@ void StartArmServoCtrlTask(void *argument)
         if (online)
         {
             /* 摇杆：超过死区（axis != 0）就给方向 +1 / -1 */
-            if (frame.axis[2] > 0) d1 = -1;
-            else if (frame.axis[2] < 0) d1 = 1;
+            if ((frame.keys & RC_KEY_RIGHT) && !(frame.keys & RC_KEY_LEFT)) d1 = 1;
+            if ((frame.keys & RC_KEY_LEFT) && !(frame.keys & RC_KEY_RIGHT)) d1 = -1;
 
 
 
@@ -132,11 +132,11 @@ void StartArmServoCtrlTask(void *argument)
             if ((frame.keys & RC_KEY_S) && !(frame.keys & RC_KEY_D)) d3 = -1;
             if ((frame.keys & RC_KEY_W) && !(frame.keys & RC_KEY_S)) d3 = 1;
 
-            if ((frame.keys & RC_KEY_UP) && !(frame.keys & RC_KEY_DOWN)) d4 =  -1;
-            if ((frame.keys & RC_KEY_DOWN) && !(frame.keys & RC_KEY_UP)) d4 = 1;
+            if ((frame.keys & RC_KEY_UP) && !(frame.keys & RC_KEY_DOWN)) d4 = 1;
+            if ((frame.keys & RC_KEY_DOWN) && !(frame.keys & RC_KEY_UP)) d4 = -1;
 
-            if (frame.axis[3] > 0) d2 = -1;                     //操作手火热改键位
-            else if (frame.axis[3] < 0) d2 = 1;
+            if (frame.axis[2] > 0) d2 = -1;                     //操作手火热改键位
+            else if (frame.axis[2] < 0) d2 = 1;
         }
         /*预设角电控
          * 因为做预设的时候夹爪还没优化 所以就先把夹爪的代码注释了
@@ -188,7 +188,7 @@ void StartArmServoCtrlTask(void *argument)
             continue;
         }
         /* 最后一个参数是速度（脉宽/秒）：觉得快改小、觉得慢改大 */
-        Servo_Run(1U, &pwm1, &dir1, d1, 1200U, 2500U, 250U);
+        Servo_Run(1U, &pwm1, &dir1, d1, 1250U, 2150U, 250U);
         Servo_Run(2U, &pwm2, &dir2, d2, 1000U, 2000U, 300U);
         Servo_Run(3U, &pwm3, &dir3, d3,  800U, 2500U, 250U);
         Servo_Run(4U, &pwm4, &dir4, d4, 870U, 2100U, 300U);

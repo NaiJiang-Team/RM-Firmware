@@ -11,7 +11,7 @@
 
 //循迹
 //基础速度。低于 100 buhui转！！！！！！！！！！！！！！！！！！！！！！！！！！！！！！！！！
-#define BASE_SPEED           240                        //满电时速度必须小于240（实测）
+#define BASE_SPEED           260                        //满电时速度必须小于240（实测）
 // 满舵时降速的千分比
 #define TURN_SLOW_PERMILLE   300
 /* ---- 选路（第一次五路全压） ---- */
@@ -23,7 +23,7 @@
 
     // 三条路线长度不同，所以各给一个数。单位 ms。
 #define RING_TRIG_R1_MS      12500U            //mandian14300   没电15800
-#define RING_TRIG_R2_MS      13300U           //满电13300
+#define RING_TRIG_R2_MS      14300U           //满电13300
 #define RING_TRIG_R3_MS      13500U
 
 //* 旋转方向：三条路线共用 +1 / -1（会经过 MIR()，跟选路/汇合点同一套约定）。现在 -1：这是实测"+1 转反"之后翻过来的方向
@@ -55,8 +55,9 @@
 #define START_MAX_MS         3000     /* 起步 3 秒还没压到线就往下走 */
 #define VISION_WAIT_MAX_MS   10000    //等视觉要多久
 #define TOTAL_MAX_MS         60000    /* 规则：60 秒总超时 */
+#define BACK_MIN_REMAIN_MS   1000U    //放完积木后至少还剩这么久才循迹跑回去
 #define ROUTE_DEFAULT        2        /* 没号码时走 2 号 */
-#define ROUTE_MANUAL         2    /* 0 = 交回视觉；1/2/3 = 写死 */
+#define ROUTE_MANUAL         2  /* 0 = 交回视觉；1/2/3 = 写死 */
 
 
 /* ============================== 内部状态 ============================== */
@@ -428,7 +429,13 @@ void Auto_Task(void)       //最高优先级
                 break;
             }
             if (s_fin_ph == 2U) {
-                if (g_arm_busy == 0U) { Enter(AUTO_STOP); }
+                if (g_arm_busy == 0U) {
+                    if ((TOTAL_MAX_MS - (HAL_GetTick() - s_start_ms)) >= BACK_MIN_REMAIN_MS) {
+                        Enter(AUTO_BACK);
+                    } else {
+                        Enter(AUTO_STOP);
+                    }
+                }
                 break;
             }
             //本质复制粘贴了旋转找线12.14
@@ -436,8 +443,7 @@ void Auto_Task(void)       //最高优先级
                 Chassis_Drive(0, (int16_t)(MIR(RING_SPIN_DIR) * 1000));
                 {
                     uint8_t mid = ((g_tr.s1 !=0)||(g_tr.s2 != 0U) || (g_tr.s3 != 0U) || (g_tr.s4 != 0U)||(g_tr.s5!=0)) ? 1U : 0U;
-                    uint8_t yrz = ((g_tr.s3 != 0U) && (g_tr.s1 == 0U) && (g_tr.s2 == 0U) &&
-               (g_tr.s4 == 0U) && (g_tr.s5 == 0U)) ? 1U : 0U;
+                    uint8_t yrz = ((g_tr.s3 != 0U) && (g_tr.s1 == 0U) && (g_tr.s5 == 0U)) ? 1U : 0U;
                     if (mid == 0U) {
                         s_turn_clear = 1U;      //先离开原来那条线
                     }
@@ -463,6 +469,14 @@ void Auto_Task(void)       //最高优先级
                 }
             }
             break;
+
+    case AUTO_BACK:
+        if (Track_LostSeen() != 0U) {
+            Drive(BASE_SPEED, 0);
+        } else {
+            Drive(BASE_SPEED, (int16_t)Track_Control());
+        }
+        break;
 
     case AUTO_STOP:
 

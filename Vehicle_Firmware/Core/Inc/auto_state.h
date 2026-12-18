@@ -11,6 +11,7 @@ typedef enum {
     AUTO_TRACE1,         //循迹
     AUTO_CORNER_TURN, //原地转，转到中间三路压线
     AUTO_FINISH,           //借鉴李广昕的思路，调用舵机放下积木（感谢思路提供）
+    AUTO_BACK,             //放完积木后剩余时间够就普通循迹跑回去
     AUTO_LOOP,
     AUTO_STOP,
     AUTO_FAIL
